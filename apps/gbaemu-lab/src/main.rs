@@ -126,6 +126,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn games_list_is_valid() {
+        forge_sweep::games::check(LAB.games).unwrap();
+    }
+
+    #[test]
     fn each_button_is_its_own() {
         let press = |change: fn(&mut Buttons)| {
             let mut b = Buttons::default();
