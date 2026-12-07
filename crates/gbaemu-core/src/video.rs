@@ -296,6 +296,7 @@ pub struct Video {
     row: [u32; SCREEN_WIDTH],
     sprite_layer: [u32; SCREEN_WIDTH],
     sprite_layer_dirty: bool,
+    objwin_drawn: bool,
     sprite_cycles_remaining: i32,
     current_window: WindowControl,
     n_windows: usize,
@@ -355,6 +356,7 @@ impl Video {
             row: [0; SCREEN_WIDTH],
             sprite_layer: [FLAG_UNWRITTEN; SCREEN_WIDTH],
             sprite_layer_dirty: false,
+            objwin_drawn: false,
             sprite_cycles_remaining: OBJ_LENGTH,
             current_window: WindowControl::default(),
             n_windows: 1,
@@ -1105,6 +1107,7 @@ impl Video {
             self.sprite_layer.fill(FLAG_UNWRITTEN);
             self.sprite_layer_dirty = false;
         }
+        self.objwin_drawn = false;
         self.windows[0].end_x = SCREEN_WIDTH as u8;
         self.n_windows = 1;
         if (self.dispcnt & 0xE000) != 0 {
@@ -1396,14 +1399,15 @@ impl Video {
         let is_mosaic = (sprite.a & 0x1000) != 0;
         let mosaic_h = if is_mosaic { i32::from((self.mosaic >> 8) & 0xF) + 1 } else { 1 };
 
-        let draw_pixel = |vram: &[u8],
-                          normal_pal: &[u32; 512],
-                          variant_pal: &[u32; 512],
-                          row: &mut [u32; SCREEN_WIDTH],
-                          sprite_layer: &mut [u32; SCREEN_WIDTH],
-                          out_x: usize,
-                          local_x: i32,
-                          local_y: i32| {
+        let mut objwin_hit = false;
+        let mut draw_pixel = |vram: &[u8],
+                              normal_pal: &[u32; 512],
+                              variant_pal: &[u32; 512],
+                              row: &mut [u32; SCREEN_WIDTH],
+                              sprite_layer: &mut [u32; SCREEN_WIDTH],
+                              out_x: usize,
+                              local_x: i32,
+                              local_y: i32| {
             let tile_pixel = if !is_256 {
                 let y_base =
                     ((local_y as u32 & !7) * stride) + ((local_y as u32 & 7) * 4) + mask_hi;
@@ -1425,6 +1429,7 @@ impl Video {
             if is_objwin {
                 if tile_pixel != 0 {
                     row[out_x] |= FLAG_OBJWIN;
+                    objwin_hit = true;
                 } else {
                     let cur = sprite_layer[out_x];
                     if cur != FLAG_UNWRITTEN && (cur & FLAG_ORDER_MASK) > flags {
@@ -1835,6 +1840,9 @@ impl Video {
                 }
             }
         }
+        if objwin_hit {
+            self.objwin_drawn = true;
+        }
         true
     }
 
@@ -1912,7 +1920,11 @@ impl Video {
             self.bg[bg_idx].y_cache = in_y >> 3;
         }
 
-        let objwin_slow = (self.dispcnt & 0x8000) != 0;
+        let objwin_en = (self.dispcnt & 0x8000) != 0;
+        if objwin_en && !self.objwin_drawn && !bg.objwin_force_enable && !bg.objwin_only {
+            return;
+        }
+        let objwin_slow = objwin_en && self.objwin_drawn;
         let use_variant = bg.variant;
         let flags = bg.flags;
         let do_blend = (flags & FLAG_TARGET_2) != 0;
@@ -1922,8 +1934,9 @@ impl Video {
         let start = self.start;
         let end = self.end;
 
-        // Fast tile-at-a-time path: no mosaic, no OBJWIN, and no sprite-reblend palette override.
-        if !bg.mosaic && !objwin_slow && !(use_variant && self.force_target1) {
+        let h_mosaic = bg.mosaic && (self.mosaic & 0xF) != 0;
+        // Fast tile-at-a-time path: no horizontal mosaic, no OBJWIN, and no sprite-reblend palette override.
+        if !h_mosaic && !objwin_slow && !(use_variant && self.force_target1) {
             let vram = &self.vram[..0x10000];
             let map_cache = &self.bg[bg_idx].map_cache;
             let palette = if use_variant { &self.variant_palette } else { &self.normal_palette };
@@ -2155,7 +2168,122 @@ impl Video {
             && (self.objwin.packed & 0x20) != 0
             && (self.blend_effect == BLEND_BRIGHTEN || self.blend_effect == BLEND_DARKEN);
         let objwin_flags = bg.objwin_flags;
-        let mosaic_h = if bg.mosaic { usize::from(self.mosaic & 0xF) + 1 } else { 1 };
+
+        // Tile-at-a-time fallback for OBJWIN / sprite-reblend without horizontal mosaic.
+        if !h_mosaic {
+            let vram = &self.vram[..0x10000];
+            let normal_pal = &self.normal_palette;
+            let variant_pal = &self.variant_palette;
+            let row = &mut self.row;
+            let row_y = (in_y & 7) as usize;
+            let mut out_x = start;
+
+            if !bg.multipalette {
+                while out_x < end {
+                    let lx = (out_x + scroll_x) & 0x1FF;
+                    let map_data = map_cache[(lx >> 3) & 0x3F];
+                    let start_in_tile = lx & 7;
+                    let count = (8 - start_in_tile).min(end - out_x);
+                    let local_y = if (map_data & 0x0800) != 0 { 7 - row_y } else { row_y };
+                    let cb = bg.char_base + (usize::from(map_data & 0x3FF) << 5) + (local_y << 2);
+                    if cb < 0x10000 {
+                        let word = u32::from_le_bytes([
+                            vram[cb],
+                            vram[cb + 1],
+                            vram[cb + 2],
+                            vram[cb + 3],
+                        ]);
+                        if word != 0 {
+                            let pal_bank = usize::from(map_data >> 12) << 4;
+                            let hflip = (map_data & 0x0400) != 0;
+                            let dst = &mut row[out_x..out_x + count];
+                            let mut shift =
+                                if !hflip { start_in_tile * 4 } else { (7 - start_in_tile) * 4 };
+                            let step = if !hflip { 4usize } else { (!3usize).wrapping_add(1) };
+                            for slot in dst.iter_mut() {
+                                let nib = ((word >> shift) & 0xF) as usize;
+                                shift = shift.wrapping_add(step);
+                                let current = *slot;
+                                if nib != 0 && is_writable(current) {
+                                    *slot = composite_bg_pixel(
+                                        normal_pal,
+                                        variant_pal,
+                                        pal_bank | nib,
+                                        current,
+                                        flags,
+                                        objwin_flags,
+                                        use_variant,
+                                        use_objwin_variant,
+                                        objwin_slow,
+                                        bg.objwin_force_enable,
+                                        bg.objwin_only,
+                                        do_blend,
+                                        blda,
+                                        bldb,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    out_x += count;
+                }
+            } else {
+                while out_x < end {
+                    let lx = (out_x + scroll_x) & 0x1FF;
+                    let map_data = map_cache[(lx >> 3) & 0x3F];
+                    let start_in_tile = lx & 7;
+                    let count = (8 - start_in_tile).min(end - out_x);
+                    let local_y = if (map_data & 0x0800) != 0 { 7 - row_y } else { row_y };
+                    let cb = bg.char_base + (usize::from(map_data & 0x3FF) << 6) + (local_y << 3);
+                    if cb < 0x10000 {
+                        let qword = u64::from_le_bytes([
+                            vram[cb],
+                            vram[cb + 1],
+                            vram[cb + 2],
+                            vram[cb + 3],
+                            vram[cb + 4],
+                            vram[cb + 5],
+                            vram[cb + 6],
+                            vram[cb + 7],
+                        ]);
+                        if qword != 0 {
+                            let hflip = (map_data & 0x0400) != 0;
+                            let dst = &mut row[out_x..out_x + count];
+                            let mut shift =
+                                if !hflip { start_in_tile * 8 } else { (7 - start_in_tile) * 8 };
+                            let step = if !hflip { 8usize } else { (!7usize).wrapping_add(1) };
+                            for slot in dst.iter_mut() {
+                                let pix = ((qword >> shift) & 0xFF) as usize;
+                                shift = shift.wrapping_add(step);
+                                let current = *slot;
+                                if pix != 0 && is_writable(current) {
+                                    *slot = composite_bg_pixel(
+                                        normal_pal,
+                                        variant_pal,
+                                        pix,
+                                        current,
+                                        flags,
+                                        objwin_flags,
+                                        use_variant,
+                                        use_objwin_variant,
+                                        objwin_slow,
+                                        bg.objwin_force_enable,
+                                        bg.objwin_only,
+                                        do_blend,
+                                        blda,
+                                        bldb,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    out_x += count;
+                }
+            }
+            return;
+        }
+
+        let mosaic_h = usize::from(self.mosaic & 0xF) + 1;
 
         for out_x in start..end {
             let current = self.row[out_x];
@@ -2225,12 +2353,17 @@ impl Video {
         let mut y = bg.sy + ((self.start as i32) - 1) * i32::from(bg.dy);
         let dx = i32::from(bg.dx);
         let dy = i32::from(bg.dy);
-        let objwin_slow = (self.dispcnt & 0x8000) != 0;
+        let objwin_en = (self.dispcnt & 0x8000) != 0;
+        if objwin_en && !self.objwin_drawn && !bg.objwin_force_enable && !bg.objwin_only {
+            return;
+        }
+        let objwin_slow = objwin_en && self.objwin_drawn;
         let use_variant = bg.variant;
         let do_blend = (bg.flags & FLAG_TARGET_2) != 0;
 
-        // Fast affine scanline path: no mosaic, no OBJWIN, and no sprite-reblend palette override.
-        if !bg.mosaic && !objwin_slow && !(use_variant && self.force_target1) {
+        let h_mosaic = bg.mosaic && (self.mosaic & 0xF) != 0;
+        // Fast affine scanline path: no horizontal mosaic, no OBJWIN, and no sprite-reblend palette override.
+        if !h_mosaic && !objwin_slow && !(use_variant && self.force_target1) {
             let vram = &self.vram[..0x10000];
             let palette = if use_variant { &self.variant_palette } else { &self.normal_palette };
             let row = &mut self.row[self.start..self.end];
@@ -2547,7 +2680,11 @@ impl Video {
             );
         }
 
-        let objwin_slow = (self.dispcnt & 0x8000) != 0;
+        let objwin_en = (self.dispcnt & 0x8000) != 0;
+        if objwin_en && !self.objwin_drawn && !bg.objwin_force_enable && !bg.objwin_only {
+            return;
+        }
+        let objwin_slow = objwin_en && self.objwin_drawn;
         let use_variant = bg.variant;
         let use_objwin_variant = objwin_slow
             && bg.target1

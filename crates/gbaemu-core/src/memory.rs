@@ -146,6 +146,53 @@ pub enum FetchRegion {
     Rom = 8,
 }
 
+/// Transient detector for pure spin-wait loops (no writes, no side-effecting reads,
+/// identical CPU state across a full iteration). Fast-forwards whole iterations strictly
+/// before `cpu.next_event` with bit-exact state. Not serialized into savestates.
+#[derive(Debug, Clone)]
+pub(crate) struct WaitLoopTracker {
+    target_pc: u32,
+    stage: u8,
+    branches_in_pass: u8,
+    pub(crate) tainted: bool,
+    read_io: bool,
+    start_cycles: i32,
+    pass_cycles: i32,
+    start_gprs: [u32; 15],
+    start_cpsr: u32,
+    start_bios_prefetch: u32,
+    start_bus: u32,
+    start_region: i8,
+}
+
+impl Default for WaitLoopTracker {
+    fn default() -> Self {
+        Self {
+            target_pc: 0,
+            stage: 0,
+            branches_in_pass: 0,
+            tainted: true,
+            read_io: false,
+            start_cycles: 0,
+            pass_cycles: 0,
+            start_gprs: [0; 15],
+            start_cpsr: 0,
+            start_bios_prefetch: 0,
+            start_bus: 0,
+            start_region: -1,
+        }
+    }
+}
+
+impl WaitLoopTracker {
+    #[inline(always)]
+    pub(crate) fn reset(&mut self) {
+        self.stage = 0;
+        self.tainted = true;
+        self.read_io = false;
+    }
+}
+
 /// Complete GBA board state (everything except the [`Arm7Tdmi`] register file).
 #[derive(Debug, Clone)]
 pub struct GbaState {
@@ -189,6 +236,7 @@ pub struct GbaState {
     /// Last frame's integrated rumble intensity (`0.0..=1.0`).
     pub rumble_strength: f32,
     pub rumble_enabled: bool,
+    pub(crate) wait_loop: WaitLoopTracker,
 }
 
 impl Default for GbaState {
@@ -262,6 +310,7 @@ impl GbaState {
             total_frames: 0,
             rumble_strength: 0.0,
             rumble_enabled: true,
+            wait_loop: WaitLoopTracker::default(),
         };
         s.init_base_waitstates();
         s
@@ -616,6 +665,7 @@ impl GbaState {
         let region = (address >> BASE_OFFSET) as usize;
         let value = match region {
             REGION_BIOS => {
+                self.wait_loop.tainted = true;
                 if (address as usize) < SIZE_BIOS {
                     if self.active_region == (REGION_BIOS as i8) {
                         read_u32_le(&HLE_BIOS, (address as usize) & !3)
@@ -642,6 +692,7 @@ impl GbaState {
                 u32::from(self.video.palette[idx]) | (u32::from(self.video.palette[idx + 1]) << 16)
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 let v = if (off as usize) >= SIZE_VRAM {
                     if (address & ((SIZE_VRAM as u32) | 0x0001_4000)) == (SIZE_VRAM as u32)
@@ -656,6 +707,7 @@ impl GbaState {
                 };
                 wait += 1;
                 if self.video.stall_mask != 0 && off < self.vram_bg_limit() {
+                    self.wait_loop.tainted = true;
                     wait += self.stall_vram(cpu, wait, 1);
                 }
                 v
@@ -667,6 +719,9 @@ impl GbaState {
             REGION_ROM0..=REGION_ROM2_EX => {
                 wait += i32::from(self.waitstates_nonseq32[region]);
                 let off = address & ((SIZE_ROM0 as u32) - 4);
+                if (self.hw.devices & HW_GPIO) != 0 && off.wrapping_sub(0xC4) < 8 {
+                    self.wait_loop.tainted = true;
+                }
                 if off < self.rom_size {
                     self.read_rom32(off as usize)
                 } else {
@@ -676,12 +731,16 @@ impl GbaState {
                 }
             }
             REGION_SRAM | REGION_SRAM_MIRROR => {
+                self.wait_loop.tainted = true;
                 wait = i32::from(self.waitstates_nonseq16[region]);
                 let b = self.load8_raw(cpu, address, None) & 0xFF;
                 let h = b | (b << 8);
                 h | (h << 16)
             }
-            _ => self.load_bad(cpu),
+            _ => {
+                self.wait_loop.tainted = true;
+                self.load_bad(cpu)
+            }
         };
 
         if let Some(c) = cycles {
@@ -706,6 +765,7 @@ impl GbaState {
         let region = (address >> BASE_OFFSET) as usize;
         let value: u32 = match region {
             REGION_BIOS => {
+                self.wait_loop.tainted = true;
                 if (address as usize) < SIZE_BIOS {
                     if self.active_region == (REGION_BIOS as i8) {
                         u32::from(read_u16_le(&HLE_BIOS, (address as usize) & !1))
@@ -729,6 +789,7 @@ impl GbaState {
                 u32::from(self.video.palette[idx])
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 let v = if (off as usize) >= SIZE_VRAM {
                     if (address & ((SIZE_VRAM as u32) | 0x0001_4000)) == (SIZE_VRAM as u32)
@@ -742,6 +803,7 @@ impl GbaState {
                     u32::from(read_u16_le(&*self.video.vram, (address as usize) & 0x0001_FFFE))
                 };
                 if self.video.stall_mask != 0 && off < self.vram_bg_limit() {
+                    self.wait_loop.tainted = true;
                     wait += self.stall_vram(cpu, wait, 0);
                 }
                 v
@@ -753,6 +815,11 @@ impl GbaState {
             REGION_ROM0..=REGION_ROM2 => {
                 wait = i32::from(self.waitstates_nonseq16[region]);
                 let off = address & ((SIZE_ROM0 as u32) - 2);
+                if (self.hw.devices & HW_GPIO) != 0
+                    && (GPIO_REG_DATA..=GPIO_REG_CONTROL).contains(&off)
+                {
+                    self.wait_loop.tainted = true;
+                }
                 if off < self.rom_size {
                     u32::from(self.read_rom16(off as usize))
                 } else {
@@ -762,9 +829,15 @@ impl GbaState {
             REGION_ROM2_EX => {
                 wait = i32::from(self.waitstates_nonseq16[region]);
                 if self.savedata.kind.is_eeprom() {
+                    self.wait_loop.tainted = true;
                     u32::from(self.savedata.read_eeprom(&self.timing))
                 } else {
                     let off = address & ((SIZE_ROM0 as u32) - 2);
+                    if (self.hw.devices & HW_GPIO) != 0
+                        && (GPIO_REG_DATA..=GPIO_REG_CONTROL).contains(&off)
+                    {
+                        self.wait_loop.tainted = true;
+                    }
                     if off < self.rom_size {
                         u32::from(self.read_rom16(off as usize))
                     } else {
@@ -773,11 +846,15 @@ impl GbaState {
                 }
             }
             REGION_SRAM | REGION_SRAM_MIRROR => {
+                self.wait_loop.tainted = true;
                 wait = i32::from(self.waitstates_nonseq16[region]);
                 let b = self.load8_raw(cpu, address, None) & 0xFF;
                 b | (b << 8)
             }
-            _ => (self.load_bad(cpu) >> ((address & 2) * 8)) & 0xFFFF,
+            _ => {
+                self.wait_loop.tainted = true;
+                (self.load_bad(cpu) >> ((address & 2) * 8)) & 0xFFFF
+            }
         };
 
         if let Some(c) = cycles {
@@ -797,6 +874,7 @@ impl GbaState {
         let region = (address >> BASE_OFFSET) as usize;
         let value: u32 = match region {
             REGION_BIOS => {
+                self.wait_loop.tainted = true;
                 if (address as usize) < SIZE_BIOS {
                     if self.active_region == (REGION_BIOS as i8) {
                         u32::from(HLE_BIOS[address as usize])
@@ -821,6 +899,7 @@ impl GbaState {
                 u32::from((half >> ((address & 1) * 8)) & 0xFF)
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 let v = if (off as usize) >= SIZE_VRAM {
                     if (address & ((SIZE_VRAM as u32) | 0x0001_4000)) == (SIZE_VRAM as u32)
@@ -834,6 +913,7 @@ impl GbaState {
                     u32::from(self.video.vram[(address as usize) & 0x0001_FFFF])
                 };
                 if self.video.stall_mask != 0 {
+                    self.wait_loop.tainted = true;
                     wait += self.stall_vram(cpu, wait, 0);
                 }
                 v
@@ -845,6 +925,11 @@ impl GbaState {
             REGION_ROM0..=REGION_ROM2_EX => {
                 wait = i32::from(self.waitstates_nonseq16[region]);
                 let off = address & ((SIZE_ROM0 as u32) - 1);
+                if (self.hw.devices & HW_GPIO) != 0
+                    && (GPIO_REG_DATA..=GPIO_REG_CONTROL).contains(&(off & !1))
+                {
+                    self.wait_loop.tainted = true;
+                }
                 if off < self.rom_size {
                     u32::from(self.read_rom8(off as usize))
                 } else {
@@ -852,6 +937,7 @@ impl GbaState {
                 }
             }
             REGION_SRAM | REGION_SRAM_MIRROR => {
+                self.wait_loop.tainted = true;
                 wait = i32::from(self.waitstates_nonseq16[region]);
                 if self.savedata.kind == SaveType::Autodetect {
                     self.savedata.init_sram();
@@ -870,7 +956,10 @@ impl GbaState {
                     0xFF
                 }
             }
-            _ => (self.load_bad(cpu) >> ((address & 3) * 8)) & 0xFF,
+            _ => {
+                self.wait_loop.tainted = true;
+                (self.load_bad(cpu) >> ((address & 3) * 8)) & 0xFF
+            }
         };
 
         if let Some(c) = cycles {
@@ -915,6 +1004,7 @@ impl GbaState {
                 wait += i32::from(self.waitstates_nonseq32[REGION_PALETTE_RAM]);
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 if (off as usize) >= SIZE_VRAM {
                     if !((address & ((SIZE_VRAM as u32) | 0x0001_4000)) == (SIZE_VRAM as u32)
@@ -935,6 +1025,7 @@ impl GbaState {
                 }
                 wait += 1;
                 if self.video.stall_mask != 0 && off < self.vram_bg_limit() {
+                    self.wait_loop.tainted = true;
                     wait += self.stall_vram(cpu, wait, 1);
                 }
             }
@@ -996,6 +1087,7 @@ impl GbaState {
                 }
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 if (off as usize) >= SIZE_VRAM {
                     if !((address & ((SIZE_VRAM as u32) | 0x0001_4000)) == (SIZE_VRAM as u32)
@@ -1015,6 +1107,7 @@ impl GbaState {
                     }
                 }
                 if self.video.stall_mask != 0 && off < self.vram_bg_limit() {
+                    self.wait_loop.tainted = true;
                     wait += self.stall_vram(cpu, wait, 0);
                 }
             }
@@ -1096,6 +1189,7 @@ impl GbaState {
                 return;
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 if off < self.vram_bg_limit() {
                     let idx = (address as usize) & 0x0001_FFFE;
@@ -1150,11 +1244,24 @@ impl GbaState {
 
     /// Read a 16-bit I/O register at `address` (byte offset from `0x0400_0000`).
     pub fn io_read(&mut self, cpu: &mut Arm7Tdmi, mut address: usize) -> u16 {
+        self.wait_loop.read_io = true;
         match address {
-            REG_TM0CNT_LO => timer::update_register(self, cpu, 0, 2),
-            REG_TM1CNT_LO => timer::update_register(self, cpu, 1, 2),
-            REG_TM2CNT_LO => timer::update_register(self, cpu, 2, 2),
-            REG_TM3CNT_LO => timer::update_register(self, cpu, 3, 2),
+            REG_TM0CNT_LO => {
+                self.wait_loop.tainted = true;
+                timer::update_register(self, cpu, 0, 2);
+            }
+            REG_TM1CNT_LO => {
+                self.wait_loop.tainted = true;
+                timer::update_register(self, cpu, 1, 2);
+            }
+            REG_TM2CNT_LO => {
+                self.wait_loop.tainted = true;
+                timer::update_register(self, cpu, 2, 2);
+            }
+            REG_TM3CNT_LO => {
+                self.wait_loop.tainted = true;
+                timer::update_register(self, cpu, 3, 2);
+            }
             REG_KEYINPUT => {
                 self.io[reg(REG_KEYINPUT)] = 0x03FF ^ (self.keys_active & 0x03FF);
             }
@@ -1170,43 +1277,53 @@ impl GbaState {
             | REG_DMA1SAD_HI | REG_DMA1DAD_LO | REG_DMA1DAD_HI | REG_DMA2SAD_LO
             | REG_DMA2SAD_HI | REG_DMA2DAD_LO | REG_DMA2DAD_HI | REG_DMA3SAD_LO
             | REG_DMA3SAD_HI | REG_DMA3DAD_LO | REG_DMA3DAD_HI => {
+                self.wait_loop.tainted = true;
                 return self.load_bad(cpu) as u16;
             }
             REG_DMA0CNT_LO | REG_DMA1CNT_LO | REG_DMA2CNT_LO | REG_DMA3CNT_LO | REG_MAX => {
                 return 0;
             }
             REG_JOY_RECV_LO | REG_JOY_RECV_HI => {
+                self.wait_loop.tainted = true;
                 self.io[reg(REG_JOYSTAT)] &= !JOYSTAT_RECV;
             }
             REG_WAVE_RAM0_LO => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return self.audio.read_wave_ram(0, now) as u16;
             }
             REG_WAVE_RAM0_HI => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return (self.audio.read_wave_ram(0, now) >> 16) as u16;
             }
             REG_WAVE_RAM1_LO => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return self.audio.read_wave_ram(1, now) as u16;
             }
             REG_WAVE_RAM1_HI => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return (self.audio.read_wave_ram(1, now) >> 16) as u16;
             }
             REG_WAVE_RAM2_LO => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return self.audio.read_wave_ram(2, now) as u16;
             }
             REG_WAVE_RAM2_HI => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return (self.audio.read_wave_ram(2, now) >> 16) as u16;
             }
             REG_WAVE_RAM3_LO => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return self.audio.read_wave_ram(3, now) as u16;
             }
             REG_WAVE_RAM3_HI => {
+                self.wait_loop.tainted = true;
                 let now = self.timing.current_time(cpu.cycles);
                 return (self.audio.read_wave_ram(3, now) >> 16) as u16;
             }
@@ -1230,7 +1347,10 @@ impl GbaState {
             REG_EXWAITCNT_LO | REG_EXWAITCNT_HI => {
                 address = address - REG_EXWAITCNT_LO + REG_INTERNAL_EXWAITCNT_LO;
             }
-            _ => return self.load_bad(cpu) as u16,
+            _ => {
+                self.wait_loop.tainted = true;
+                return self.load_bad(cpu) as u16;
+            }
         }
         self.io[reg(address)]
     }
@@ -1678,6 +1798,7 @@ impl GbaState {
     fn dispatch_event(&mut self, cpu: &mut Arm7Tdmi, kind: EventKind, cycles_late: i32) {
         match kind {
             EventKind::Irq => {
+                self.wait_loop.reset();
                 cpu.halted = false;
                 if (self.io[reg(REG_IE)] & self.io[reg(REG_IF)]) != 0
                     && self.io[reg(REG_IME)] != 0
@@ -1712,11 +1833,16 @@ impl GbaState {
             EventKind::Timer1 => timer::on_event(self, cpu, 1, cycles_late),
             EventKind::Timer2 => timer::on_event(self, cpu, 2, cycles_late),
             EventKind::Timer3 => timer::on_event(self, cpu, 3, cycles_late),
-            EventKind::Dma => dma::on_event(self, cpu, cycles_late),
+            EventKind::Dma => {
+                self.wait_loop.reset();
+                dma::on_event(self, cpu, cycles_late);
+            }
             EventKind::SaveDust => {
+                self.wait_loop.reset();
                 self.savedata.settling = u16::MAX;
             }
             EventKind::Sio => {
+                self.wait_loop.reset();
                 if self.sio.finish_transfer() {
                     self.raise_irq(cpu, IRQ_SIO, cycles_late);
                 }
@@ -1826,6 +1952,7 @@ impl GbaState {
     ) -> u32 {
         match region {
             REGION_BIOS => {
+                self.wait_loop.tainted = true;
                 if (address as usize) < SIZE_BIOS {
                     if self.active_region == (REGION_BIOS as i8) {
                         read_u32_le(&HLE_BIOS, (address as usize) & !3)
@@ -1852,6 +1979,7 @@ impl GbaState {
                 u32::from(self.video.palette[idx]) | (u32::from(self.video.palette[idx + 1]) << 16)
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 let v = if (off as usize) >= SIZE_VRAM {
                     if (address & ((SIZE_VRAM as u32) | 0x0001_4000)) == (SIZE_VRAM as u32)
@@ -1891,7 +2019,10 @@ impl GbaState {
                 let h = b | (b << 8);
                 h | (h << 16)
             }
-            _ => self.load_bad(cpu),
+            _ => {
+                self.wait_loop.tainted = true;
+                self.load_bad(cpu)
+            }
         }
     }
 
@@ -1927,6 +2058,7 @@ impl GbaState {
                 *wait += i32::from(self.waitstates_seq32[REGION_PALETTE_RAM]);
             }
             REGION_VRAM => {
+                self.wait_loop.read_io = true;
                 let off = address & 0x0001_FFFF;
                 if (off as usize) >= SIZE_VRAM {
                     if !((address & ((SIZE_VRAM as u32) | 0x0001_4000)) == (SIZE_VRAM as u32)
@@ -2001,6 +2133,90 @@ impl GbaState {
             FetchRegion::VramHi => read_u16_le(&*self.video.vram, 0x10000 + off),
             FetchRegion::Oam => self.video.oam[off >> 1],
             _ => DEADBEEF_WORD as u16,
+        }
+    }
+
+    #[inline(always)]
+    fn check_wait_loop(&mut self, cpu: &mut Arm7Tdmi, address: u32) {
+        if self.wait_loop.tainted {
+            self.wait_loop.target_pc = address;
+            self.wait_loop.stage = 1;
+            self.wait_loop.branches_in_pass = 0;
+            self.wait_loop.tainted = false;
+            return;
+        }
+        if address == self.wait_loop.target_pc {
+            if self.wait_loop.stage != 0 {
+                self.check_wait_loop_hit(cpu);
+            }
+            return;
+        }
+        if self.wait_loop.branches_in_pass < 6 {
+            self.wait_loop.branches_in_pass += 1;
+        } else {
+            self.wait_loop.target_pc = address;
+            self.wait_loop.stage = 1;
+            self.wait_loop.branches_in_pass = 0;
+        }
+    }
+
+    #[inline(never)]
+    fn check_wait_loop_hit(&mut self, cpu: &mut Arm7Tdmi) {
+        if self.wait_loop.stage == 3 {
+            let pass_cycles = self.wait_loop.pass_cycles;
+            if self.active_region == self.wait_loop.start_region
+                && self.bios_prefetch == self.wait_loop.start_bios_prefetch
+                && cpu.cpsr.0 == self.wait_loop.start_cpsr
+                && cpu.gprs[..15] == self.wait_loop.start_gprs
+            {
+                let safe_budget = cpu.next_event - cpu.cycles - pass_cycles - 1;
+                if safe_budget >= pass_cycles {
+                    let skips = safe_budget / pass_cycles;
+                    cpu.cycles += skips * pass_cycles;
+                }
+                self.wait_loop.branches_in_pass = 0;
+            } else {
+                self.wait_loop.reset();
+            }
+            return;
+        }
+        if self.wait_loop.stage == 1 {
+            self.wait_loop.stage = 2;
+            self.wait_loop.branches_in_pass = 0;
+            self.wait_loop.read_io = false;
+            self.wait_loop.start_cycles = cpu.cycles;
+            self.wait_loop.start_gprs.copy_from_slice(&cpu.gprs[..15]);
+            self.wait_loop.start_cpsr = cpu.cpsr.0;
+            self.wait_loop.start_bios_prefetch = self.bios_prefetch;
+            self.wait_loop.start_bus = self.bus;
+            self.wait_loop.start_region = self.active_region;
+            return;
+        }
+        if self.wait_loop.stage == 2 {
+            let pass_cycles = cpu.cycles.wrapping_sub(self.wait_loop.start_cycles);
+            if pass_cycles > 0
+                && self.active_region == self.wait_loop.start_region
+                && self.bios_prefetch == self.wait_loop.start_bios_prefetch
+                && self.bus == self.wait_loop.start_bus
+                && cpu.cpsr.0 == self.wait_loop.start_cpsr
+                && cpu.gprs[..15] == self.wait_loop.start_gprs
+            {
+                let safe_budget = cpu.next_event - cpu.cycles - pass_cycles - 1;
+                if safe_budget >= pass_cycles {
+                    let skips = safe_budget / pass_cycles;
+                    cpu.cycles += skips * pass_cycles;
+                }
+                if !self.wait_loop.read_io {
+                    self.wait_loop.stage = 3;
+                    self.wait_loop.pass_cycles = pass_cycles;
+                    self.wait_loop.branches_in_pass = 0;
+                } else {
+                    self.wait_loop.reset();
+                }
+            } else {
+                // Registers or flags changed across the pass (e.g. a countdown loop).
+                self.wait_loop.stage = 0;
+            }
         }
     }
 
@@ -2159,6 +2375,7 @@ impl ArmBus for GbaState {
 
     #[inline(never)]
     fn store32(&mut self, cpu: &mut Arm7Tdmi, address: u32, value: u32, cycles: &mut i32) {
+        self.wait_loop.tainted = true;
         let region = (address >> BASE_OFFSET) as usize;
         let mut wait = match region {
             REGION_IWRAM => {
@@ -2182,6 +2399,7 @@ impl ArmBus for GbaState {
 
     #[inline(never)]
     fn store16(&mut self, cpu: &mut Arm7Tdmi, address: u32, value: u16, cycles: &mut i32) {
+        self.wait_loop.tainted = true;
         let region = (address >> BASE_OFFSET) as usize;
         let mut wait = match region {
             REGION_IWRAM => {
@@ -2205,6 +2423,7 @@ impl ArmBus for GbaState {
 
     #[inline(never)]
     fn store8(&mut self, cpu: &mut Arm7Tdmi, address: u32, value: u8, cycles: &mut i32) {
+        self.wait_loop.tainted = true;
         let region = (address >> BASE_OFFSET) as usize;
         let mut wait = match region {
             REGION_IWRAM => {
@@ -2260,9 +2479,15 @@ impl ArmBus for GbaState {
             if new_region < (REGION_ROM0 as i8)
                 || (address & ((SIZE_ROM0 as u32) - 1)) < self.rom_size
             {
+                if new_region != (REGION_BIOS as i8) {
+                    self.check_wait_loop(cpu, address);
+                } else {
+                    self.wait_loop.reset();
+                }
                 return;
             }
         }
+        self.wait_loop.reset();
         self.set_active_region_slow(cpu, address, new_region);
     }
 
@@ -2371,6 +2596,7 @@ impl ArmBus for GbaState {
                     }
                 }
                 _ => {
+                    self.wait_loop.tainted = true;
                     while m != 0 {
                         let r = m.trailing_zeros() as usize;
                         m &= m - 1;
@@ -2406,6 +2632,7 @@ impl ArmBus for GbaState {
         direction: LsmDirection,
         cycles: &mut i32,
     ) -> u32 {
+        self.wait_loop.tainted = true;
         let mut offset = 4u32;
         let mut popcount = 0u32;
         if direction.is_decrement() {
@@ -2545,6 +2772,9 @@ impl ArmBus for GbaState {
     }
 
     fn process_events(&mut self, cpu: &mut Arm7Tdmi) {
+        if self.wait_loop.stage != 3 || self.wait_loop.read_io {
+            self.wait_loop.reset();
+        }
         self.bus = cpu.prefetch[1];
         if cpu.execution_mode == ExecutionMode::Thumb {
             self.bus |= cpu.prefetch[1] << 16;
@@ -2575,20 +2805,26 @@ impl ArmBus for GbaState {
             }
         }
         self.early_exit = false;
+        if self.cpu_blocked || cpu.halted {
+            self.wait_loop.reset();
+        }
         if self.cpu_blocked {
             cpu.cycles = cpu.next_event;
         }
     }
 
     fn swi16(&mut self, cpu: &mut Arm7Tdmi, immediate: u8) {
+        self.wait_loop.reset();
         bios::swi16(self, cpu, immediate);
     }
 
     fn swi32(&mut self, cpu: &mut Arm7Tdmi, immediate: u32) {
+        self.wait_loop.reset();
         bios::swi16(self, cpu, (immediate >> 16) as u8);
     }
 
     fn hit_illegal(&mut self, cpu: &mut Arm7Tdmi, opcode: u32) {
+        self.wait_loop.reset();
         if cpu.execution_mode == ExecutionMode::Thumb && (opcode & 0xFFC0) == 0xE800 {
             // Wii U VC opcode (no-op as in mGBA).
             return;
@@ -2597,18 +2833,22 @@ impl ArmBus for GbaState {
     }
 
     fn bkpt16(&mut self, cpu: &mut Arm7Tdmi, _immediate: u8) {
+        self.wait_loop.reset();
         cpu.raise_undefined(self);
     }
 
     fn bkpt32(&mut self, cpu: &mut Arm7Tdmi, _immediate: u16) {
+        self.wait_loop.reset();
         cpu.raise_undefined(self);
     }
 
     fn read_cpsr(&mut self, cpu: &mut Arm7Tdmi) {
+        self.wait_loop.reset();
         self.test_irq(cpu, 0);
     }
 
     fn on_reset(&mut self, cpu: &mut Arm7Tdmi) {
+        self.wait_loop.reset();
         cpu.set_privilege_mode(PrivilegeMode::Irq);
         cpu.gprs[ARM_SP] = SP_BASE_IRQ;
         cpu.set_privilege_mode(PrivilegeMode::Supervisor);

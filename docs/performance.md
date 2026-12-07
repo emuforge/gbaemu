@@ -12,10 +12,11 @@ The entire core (`forge-arm7tdmi` and `gbaemu-core`) is safe Rust
 
 | What | Why the result is the same |
 |---|---|
+| **Generic wait-loop fast-forwarding.** When the CPU returns to a branch target after a full pass with no writes, no side-effecting reads, and identical registers, flags, and code region, whole iterations that stay strictly before `cpu.next_event` are skipped in one addition (`cpu.cycles += skips * pass_cycles`). Loops that only poll RAM/ROM remain verified across non-IRQ, non-DMA video and audio events | Because every input read by the loop is unchanged until `cpu.next_event`, each skipped pass executes the same instructions and leaves every register and memory byte identical; the final 1–2 passes run normally so `cpu.next_event` is crossed on the exact same instruction and cycle. Any store, DMA, IRQ, SWI, timer/wave-RAM/open-bus read, or register change resets or taints the tracker |
 | **Separated ARM and Thumb execution loops.** `Arm7Tdmi::run_loop` splits into `#[inline(never)]` `run_loop_thumb` and `run_loop_arm`, while the six `ArmBus` load/store methods stay out-of-line | Keeps the hot Thumb interpreter loop small (~7 KiB) so it stays resident in the L1 instruction cache instead of sharing a 62 KiB combined function with ARM decoding and dozens of inlined memory helpers. Executes the exact same instructions and cycle counts |
 | **Fast-path instruction fetches and memory loads/stores.** `fetch16` and `fetch32` check ROM and IWRAM inline before calling a `#[cold]` slow path; `load*`/`store*` fast-path IWRAM, EWRAM, and ROM with slice-based little-endian helpers on boxed fixed-size arrays (`Box<[u8; N]>`); `memory_stall` short-circuits when prefetch is off | Identical region masks, waitstates, alignment rotation, and prefetch-stall accounting; fixed-size arrays eliminate bounds checks without `unsafe` |
 | **Hoisted region dispatch and contiguous slices in `load_multiple` / `store_multiple`.** The memory region is matched once per instruction, total waitstates are accumulated from `mask.count_ones()`, and non-wrapping IWRAM/EWRAM bursts read or write a single contiguous slice | `LDM`/`STM` bursts within IWRAM or EWRAM always step by 4 bytes with uniform sequential waitstates; wrapping addresses fall back to per-word masking |
-| **Tile-at-a-time Mode 0 background rendering and map-cache mirroring.** When mosaic, OBJWIN, and sprite-reblend overrides are off, Mode 0 reads each 4bpp tile row as a `u32` (8bpp as a `u64`), skips transparent `0` rows immediately, and unrolls full 8-pixel interior tiles. On 256-pixel-wide backgrounds, the second half of `map_cache` is copied from the first 32 entries | Each tile row's 8 pixels share one VRAM fetch and one palette bank, and 256-pixel maps repeat identically every 32 tiles. Mosaic, OBJWIN, and blending fall back to the exact per-pixel path |
+| **Tile-at-a-time Mode 0 background rendering, lazy OBJWIN, and effective-mosaic gating.** Mode 0 reads each 4bpp tile row as a `u32` (8bpp as a `u64`), skips transparent `0` rows immediately, unrolls full 8-pixel interior tiles, and mirrors the first 32 entries of `map_cache` on 256-pixel-wide backgrounds. Horizontal mosaic only drops to per-pixel rendering when `(self.mosaic & 0xF) != 0`, and OBJWIN falls back only on scanlines where an OBJWIN sprite actually drew a non-transparent pixel | Each tile row's 8 pixels share one VRAM fetch and one palette bank; `REG_MOSAIC & 0xF == 0` has mosaic width 1 (no horizontal mosaic); scanlines with no OBJWIN pixels have `FLAG_OBJWIN == 0` everywhere. Active horizontal mosaic and OBJWIN scanlines still preserve exact compositing |
 | **Tile-at-a-time regular sprites and lazy `sprite_layer` clearing.** Non-affine, non-mosaic, non-OBJWIN sprites hoist vertical addressing and palette selection outside the horizontal loop and decode 4bpp (`u32`) and 8bpp (`u64`) rows a tile at a time while preserving GBA's transparent-pixel priority quirk. `sprite_layer` is only cleared on scanlines where the prior scanline actually drew a sprite | Exact same priority/reblend flags and VRAM wrapping masks; clipped sprites that overlap zero pixels return early without scheduling an empty composite pass |
 | **Hoisted Mode 2 affine bounds and sliced sprite post-processing.** Affine backgrounds hoist the fixed-point wrap mask and palette slice before the scanline loop; `postprocess_sprite` zips bounded slices over `[start..end]` | Identical fixed-point coordinates and compositing math with no per-pixel bounds checks |
 
@@ -39,15 +40,15 @@ Core time per frame (CPU time, 1,200 frames per game, pinned to one CPU on an AM
 
 | Game | Baseline | Optimized | Ratio |
 |---|---:|---:|---:|
-| Advance Wars | 830 µs | 573 µs | 0.691 |
-| Castlevania: Aria of Sorrow | 597 µs | 427 µs | 0.715 |
-| F-Zero: Maximum Velocity | 660 µs | 480 µs | 0.727 |
-| The Legend of Zelda: The Minish Cap | 453 µs | 297 µs | 0.654 |
-| Mario Kart: Super Circuit | 673 µs | 490 µs | 0.728 |
-| Metroid Fusion | 433 µs | 280 µs | 0.646 |
-| Pokémon Emerald | 610 µs | 467 µs | 0.765 |
-| Super Mario Advance 2: Super Mario World | 730 µs | 577 µs | 0.790 |
+| Advance Wars | 813 µs | 583 µs | 0.717 |
+| Castlevania: Aria of Sorrow | 587 µs | 413 µs | 0.705 |
+| F-Zero: Maximum Velocity | 640 µs | 237 µs | 0.370 |
+| The Legend of Zelda: The Minish Cap | 447 µs | 297 µs | 0.664 |
+| Mario Kart: Super Circuit | 667 µs | 483 µs | 0.725 |
+| Metroid Fusion | 430 µs | 280 µs | 0.651 |
+| Pokémon Emerald | 607 µs | 267 µs | 0.440 |
+| Super Mario Advance 2: Super Mario World | 723 µs | 363 µs | 0.502 |
 
-Across the eight games, the optimized core takes **0.713** of the baseline build's time
-(geometric mean; range 0.646–0.790, a 28.7% reduction in frame time / 1.40× speedup), running
-at **1,730–3,570 frames per second** on a single core (29–59× real time).
+Across the eight games, the optimized core takes **0.581** of the baseline build's time
+(geometric mean; range 0.370–0.725, a 41.9% reduction in frame time / 1.72× speedup), running
+at **1,715–4,225 frames per second** on a single core (28–70× real time).

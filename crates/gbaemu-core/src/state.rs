@@ -398,6 +398,7 @@ impl Stateful for Gba {
             self.state.video.write_oam_notify();
             // Validate timing bitmask only references valid events.
             self.state.timing.active &= (1u16 << EventKind::COUNT) - 1;
+            self.state.wait_loop.reset();
         }
     }
 }
