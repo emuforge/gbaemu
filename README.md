@@ -1,8 +1,8 @@
 # gbaemu
 
-A Game Boy Advance emulator core in Rust, part of [emuforge](https://emuforge.org).
+A Game Boy Advance emulator in Rust, part of [emuforge](https://emuforge.org).
 
-It has only just been started: `docs/status.md` says what works.
+See `docs/status.md` for what works and `docs/performance.md` for core optimization notes.
 
 - **Documentation:** <https://emuforge.org/emulators/gbaemu/docs/>
 - **What games do on it:** <https://emuforge.org/emulators/gbaemu/compatibility/>
