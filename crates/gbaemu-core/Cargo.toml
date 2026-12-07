@@ -11,3 +11,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+forge-arm7tdmi.workspace = true
+forge-state.workspace = true
+# Pure Rust floating point for deterministic HLE BIOS math across platforms.
+libm = "0.2"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/*"]
 # An extra has its own workspace and lock file, so that it cannot change what
 # the standard build is made of.
 exclude = ["extras"]
@@ -14,6 +14,14 @@ repository = "https://github.com/emuforge/gbaemu"
 homepage = "https://emuforge.org/emulators/gbaemu/"
 # Released as binaries from GitHub, not as crates.
 publish = false
+
+[workspace.dependencies]
+# Local path dependencies during spinup; pin to emuforge/forge commit before launch.
+forge-arm7tdmi = { path = "../forge/crates/forge-arm7tdmi" }
+forge-state = { path = "../forge/crates/forge-state" }
+forge-app = { path = "../forge/crates/forge-app" }
+forge-libretro = { path = "../forge/crates/forge-libretro" }
+forge-sweep = { path = "../forge/crates/forge-sweep" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -1,0 +1,21 @@
+[package]
+name = "gbaemu"
+description = "gbaemu's standalone mode: what forge needs to know of the Game Boy Advance."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["activity"]
+activity = []
+
+[dependencies]
+forge-app.workspace = true
+gbaemu-core = { path = "../../crates/gbaemu-core" }

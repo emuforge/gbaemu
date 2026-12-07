@@ -1,0 +1,21 @@
+[package]
+name = "gbaemu-libretro"
+description = "gbaemu as a libretro core: forge's libretro adapter over gbaemu's core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "gbaemu_libretro"
+crate-type = ["cdylib"]
+
+[dependencies]
+gbaemu = { path = "../gbaemu", default-features = false }
+forge-libretro.workspace = true

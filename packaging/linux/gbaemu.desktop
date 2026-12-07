@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=gbaemu
+Comment=Game Boy Advance emulator
+Exec=gbaemu %f
+Icon=gbaemu
+Terminal=false
+Categories=Game;Emulator;
