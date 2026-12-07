@@ -1480,11 +1480,11 @@ impl Video {
             let mut out_x = x.max(start);
             let mut cond = x + total_w;
             let in_x = out_x - x;
+            if is_mosaic && cond < end && cond % mosaic_h != 0 {
+                cond += mosaic_h - (cond % mosaic_h);
+            }
             if end < cond {
                 cond = end;
-            }
-            if is_mosaic && cond != end && cond % mosaic_h != 0 {
-                cond += mosaic_h - (cond % mosaic_h);
             }
 
             let mut x_accum = mat_a * (in_x - 1 - (total_w >> 1))

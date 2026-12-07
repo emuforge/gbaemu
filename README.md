@@ -1,6 +1,10 @@
-# gbaemu
+<p align="center">
+  <img src="assets/logo/gbaemu-text.svg" alt="gbaemu" width="420">
+</p>
 
-A Game Boy Advance emulator in Rust, part of [emuforge](https://emuforge.org).
+A Game Boy Advance emulator in Rust, part of [emuforge](https://emuforge.org), ported from
+[mGBA](https://github.com/mgba-emu/mgba). **It needs no file but the game:** mGBA's
+high-level BIOS replacement is built in.
 
 See `docs/status.md` for what works and `docs/performance.md` for core optimization notes.
 
@@ -9,7 +13,13 @@ See `docs/status.md` for what works and `docs/performance.md` for core optimizat
 - **To help,** with an agent or without, start from the
   [harness](https://github.com/emuforge/harness).
 
-gbaemu builds on the work of others, which `ATTRIBUTION.md` credits. You need your
-own games. None are here, and please do not ask for any.
+```
+cargo build --release -p gbaemu
+target/release/gbaemu GAME.zip
+```
+
+gbaemu builds on the work of others, which `ATTRIBUTION.md` credits: above all mGBA, by
+Jeffrey Pfau and its contributors. Please report gbaemu's problems here, and not to them.
+You need your own games. None are here, and please do not ask for any.
 
 MPL-2.0 (`COPYING`).
