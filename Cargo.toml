@@ -16,11 +16,12 @@ homepage = "https://emuforge.org/emulators/gbaemu/"
 publish = false
 
 [workspace.dependencies]
-forge-arm7tdmi = { git = "https://github.com/emuforge/forge", rev = "e181ce271c293bcedd70a943e5c50de29f1f07ea" }
-forge-state = { git = "https://github.com/emuforge/forge", rev = "e181ce271c293bcedd70a943e5c50de29f1f07ea" }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "e181ce271c293bcedd70a943e5c50de29f1f07ea" }
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "e181ce271c293bcedd70a943e5c50de29f1f07ea" }
-forge-sweep = { git = "https://github.com/emuforge/forge", rev = "e181ce271c293bcedd70a943e5c50de29f1f07ea" }
+forge-arm7tdmi = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-wasm = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-sweep = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
