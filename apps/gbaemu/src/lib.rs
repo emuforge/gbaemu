@@ -51,7 +51,7 @@ pub static EMULATOR: Emulator = Emulator {
     name: "gbaemu",
     version: env!("CARGO_PKG_VERSION"),
     commit: option_env!("EMUFORGE_BUILD_COMMIT"),
-    files: &["gba", "zip"],
+    files: &["gba"],
     buttons: &BUTTONS,
     own_screen: true,
     settings: &SETTINGS,
