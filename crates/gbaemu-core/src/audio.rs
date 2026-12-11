@@ -209,6 +209,8 @@ pub struct Audio {
     pub out_buffer: Vec<i16>,
     /// Skip generating output samples when running headless.
     pub headless: bool,
+    /// Debug channel enable mask (bits 0..=3 = PSG Ch1..=Ch4, bit 4 = FIFO A, bit 5 = FIFO B).
+    pub channel_mask: u8,
 }
 
 impl Default for Audio {
@@ -262,6 +264,7 @@ impl Audio {
             prev_sample: (0, 0),
             out_buffer: Vec::with_capacity(2048),
             headless: false,
+            channel_mask: 0x3F,
         };
         a.ch1.sweep.time = 8;
         a.ch1.envelope.dead = 2;
@@ -273,9 +276,11 @@ impl Audio {
     pub fn reset(&mut self, timing: &mut Timing, cpu_cycles: i32, next_event: &mut i32) {
         let output_rate = self.output_rate;
         let headless = self.headless;
+        let channel_mask = self.channel_mask;
         *self = Self::new();
         self.output_rate = output_rate;
         self.headless = headless;
+        self.channel_mask = channel_mask;
 
         timing.deschedule(EventKind::AudioPsg);
         timing.schedule(EventKind::AudioPsg, 0, cpu_cycles, next_event);
@@ -819,32 +824,41 @@ impl Audio {
     fn sample_psg(&self) -> (i32, i32) {
         let mut left = 0i32;
         let mut right = 0i32;
-        if self.ch1_left {
-            left += i32::from(self.ch1.sample);
+        let mask = self.channel_mask;
+        if (mask & 0x01) != 0 {
+            if self.ch1_left {
+                left += i32::from(self.ch1.sample);
+            }
+            if self.ch1_right {
+                right += i32::from(self.ch1.sample);
+            }
         }
-        if self.ch1_right {
-            right += i32::from(self.ch1.sample);
+        if (mask & 0x02) != 0 {
+            if self.ch2_left {
+                left += i32::from(self.ch2.sample);
+            }
+            if self.ch2_right {
+                right += i32::from(self.ch2.sample);
+            }
         }
-        if self.ch2_left {
-            left += i32::from(self.ch2.sample);
-        }
-        if self.ch2_right {
-            right += i32::from(self.ch2.sample);
-        }
-        if self.ch3_left {
-            left += i32::from(self.ch3.sample);
-        }
-        if self.ch3_right {
-            right += i32::from(self.ch3.sample);
+        if (mask & 0x04) != 0 {
+            if self.ch3_left {
+                left += i32::from(self.ch3.sample);
+            }
+            if self.ch3_right {
+                right += i32::from(self.ch3.sample);
+            }
         }
         left <<= 3;
         right <<= 3;
-        let ch4 = i32::from(self.ch4.sample) << 3;
-        if self.ch4_left {
-            left += ch4;
-        }
-        if self.ch4_right {
-            right += ch4;
+        if (mask & 0x08) != 0 {
+            let ch4 = i32::from(self.ch4.sample) << 3;
+            if self.ch4_left {
+                left += ch4;
+            }
+            if self.ch4_right {
+                right += ch4;
+            }
         }
         (left * (1 + i32::from(self.volume_left)), right * (1 + i32::from(self.volume_right)))
     }
@@ -893,19 +907,23 @@ impl Audio {
             l >>= psg_shift;
             r >>= psg_shift;
 
-            let sa = (i32::from(self.ch_a.samples[s]) << 2) >> shift_a;
-            if self.ch_a_left {
-                l += sa;
+            if (self.channel_mask & 0x10) != 0 {
+                let sa = (i32::from(self.ch_a.samples[s]) << 2) >> shift_a;
+                if self.ch_a_left {
+                    l += sa;
+                }
+                if self.ch_a_right {
+                    r += sa;
+                }
             }
-            if self.ch_a_right {
-                r += sa;
-            }
-            let sb = (i32::from(self.ch_b.samples[s]) << 2) >> shift_b;
-            if self.ch_b_left {
-                l += sb;
-            }
-            if self.ch_b_right {
-                r += sb;
+            if (self.channel_mask & 0x20) != 0 {
+                let sb = (i32::from(self.ch_b.samples[s]) << 2) >> shift_b;
+                if self.ch_b_left {
+                    l += sb;
+                }
+                if self.ch_b_right {
+                    r += sb;
+                }
             }
 
             self.current_samples[s] = (self.apply_bias(l), self.apply_bias(r));

@@ -270,6 +270,10 @@ pub struct Video {
     pub framebuffer: Vec<u32>,
     /// Skip pixel rendering when true (headless lab/benchmark mode).
     pub headless: bool,
+    /// Debug layer visibility mask (bits 0..=3 = BG0..=BG3, bit 4 = OBJ; default `0x1F`).
+    pub layer_mask: u8,
+    /// Lift the per-scanline hardware OBJ cycle limit when true (default `false`).
+    pub no_sprite_limit: bool,
 
     // Software renderer state
     pub dispcnt: u16,
@@ -331,6 +335,8 @@ impl Video {
             oam: [0; 512],
             framebuffer: vec![WHITE_RGBA; SCREEN_WIDTH * SCREEN_HEIGHT],
             headless: false,
+            layer_mask: 0x1F,
+            no_sprite_limit: false,
             dispcnt: 0x0080,
             target1_obj: false,
             target1_bd: false,
@@ -982,9 +988,16 @@ impl Video {
         }
 
         self.preprocess_buffer();
-        self.sprite_cycles_remaining =
-            if (self.dispcnt & 0x0020) != 0 { OBJ_HBLANK_FREE_LENGTH } else { OBJ_LENGTH };
-        let sprite_layers = self.preprocess_sprite_layer(y as i32);
+        self.sprite_cycles_remaining = if self.no_sprite_limit {
+            i32::MAX / 2
+        } else if (self.dispcnt & 0x0020) != 0 {
+            OBJ_HBLANK_FREE_LENGTH
+        } else {
+            OBJ_LENGTH
+        };
+        let sprite_layers =
+            if (self.layer_mask & 0x10) != 0 { self.preprocess_sprite_layer(y as i32) } else { 0 };
+        let layer_mask = self.layer_mask;
 
         self.end = 0;
         let objwin_en = (self.dispcnt & 0x8000) != 0;
@@ -1000,7 +1013,8 @@ impl Video {
                 }
                 let layer_on = |bg_idx: usize, cur_win: u8, obj_win: u8, bg: &BgState| -> bool {
                     let bit = 1u8 << bg_idx;
-                    bg.enabled == ENABLED_MAX
+                    (layer_mask & bit) != 0
+                        && bg.enabled == ENABLED_MAX
                         && ((cur_win & bit) != 0 || (objwin_en && (obj_win & bit) != 0))
                         && bg.priority == priority
                 };

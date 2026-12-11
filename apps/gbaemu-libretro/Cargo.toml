@@ -17,5 +17,5 @@ name = "gbaemu_libretro"
 crate-type = ["cdylib"]
 
 [dependencies]
-gbaemu = { path = "../gbaemu", default-features = false }
+gbaemu = { path = "../gbaemu", default-features = false, features = ["lcd", "speed", "audio_filter", "debug_layers"] }
 forge-libretro.workspace = true

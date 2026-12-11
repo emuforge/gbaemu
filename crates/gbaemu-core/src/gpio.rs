@@ -60,10 +60,19 @@ impl Default for RtcState {
     }
 }
 
+/// Boktai solar sensor threshold table mapping level `0..=10` to counter thresholds.
+/// Level 0 (`0xFF`) is complete darkness; level 10 (`0x50`) is full sunlight.
+const SOLAR_LEVEL_SAMPLES: [u8; 11] =
+    [0xFF, 0xE9, 0xD7, 0xC6, 0xB5, 0xA4, 0x93, 0x82, 0x71, 0x60, 0x50];
+
 /// Cartridge GPIO hardware controller.
 #[derive(Debug, Clone)]
 pub struct CartridgeHardware {
     pub devices: u32,
+    /// Devices detected from cartridge header/SDK strings before user overrides.
+    pub detected_devices: u32,
+    /// Solar sensor brightness level (`0` = dark, `10` = full sun).
+    pub light_level: u8,
     pub read_write: bool,
     pub write_latch: u8,
     pub pin_state: u8,
@@ -97,6 +106,8 @@ impl CartridgeHardware {
     pub fn new() -> Self {
         Self {
             devices: 0,
+            detected_devices: 0,
+            light_level: 0,
             read_write: false,
             write_latch: 0,
             pin_state: 0,
@@ -124,7 +135,7 @@ impl CartridgeHardware {
         self.direction = 0;
         self.light_counter = 0;
         self.light_edge = false;
-        self.light_sample = 0xFF;
+        self.light_sample = Self::solar_sample_for_level(self.light_level);
         self.gyro_sample = 0;
         self.gyro_edge = false;
         self.tilt_x = 0xFFF;
@@ -324,6 +335,14 @@ impl CartridgeHardware {
         self.rtc.time[6] = to_bcd(sec);
     }
 
+    /// Maps solar sensor level (`0..=10`) to the GPIO counter threshold sample.
+    #[inline]
+    #[must_use]
+    pub const fn solar_sample_for_level(level: u8) -> u8 {
+        let idx = if level > 10 { 10 } else { level as usize };
+        SOLAR_LEVEL_SAMPLES[idx]
+    }
+
     fn light_read_pins(&mut self) {
         if (self.pin_state & 4) != 0 {
             return;
@@ -331,7 +350,7 @@ impl CartridgeHardware {
         if (self.pin_state & 2) != 0 {
             self.light_counter = 0;
             self.light_edge = true;
-            self.light_sample = 0xFF;
+            self.light_sample = Self::solar_sample_for_level(self.light_level);
         }
         if (self.pin_state & 1) != 0 && self.light_edge {
             self.light_counter = self.light_counter.wrapping_add(1);

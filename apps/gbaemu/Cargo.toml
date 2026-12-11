@@ -13,9 +13,17 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["activity"]
+default = ["activity", "lcd", "speed", "audio_filter", "debug_layers", "autofire"]
 activity = []
+lcd = ["dep:forge-extra-lcd"]
+speed = ["dep:forge-extra-speed"]
+audio_filter = []
+debug_layers = []
+autofire = ["dep:forge-extra-autofire"]
 
 [dependencies]
 forge-app.workspace = true
+forge-extra-lcd = { workspace = true, optional = true }
+forge-extra-speed = { workspace = true, optional = true }
+forge-extra-autofire = { workspace = true, optional = true }
 gbaemu-core = { path = "../../crates/gbaemu-core" }

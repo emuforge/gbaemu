@@ -152,7 +152,7 @@ pub enum FetchRegion {
 #[derive(Debug, Clone)]
 pub(crate) struct WaitLoopTracker {
     target_pc: u32,
-    stage: u8,
+    pub(crate) stage: u8,
     branches_in_pass: u8,
     pub(crate) tainted: bool,
     read_io: bool,
@@ -236,6 +236,10 @@ pub struct GbaState {
     /// Last frame's integrated rumble intensity (`0.0..=1.0`).
     pub rumble_strength: f32,
     pub rumble_enabled: bool,
+    /// CPU clock speed multiplier percentage (`100` = stock 16.78 MHz, up to `400`).
+    pub cpu_overclock_percent: u32,
+    /// Fractional cycle remainder carried across scaled CPU steps when overclocked.
+    pub cpu_overclock_rem: u32,
     pub(crate) wait_loop: WaitLoopTracker,
 }
 
@@ -310,6 +314,8 @@ impl GbaState {
             total_frames: 0,
             rumble_strength: 0.0,
             rumble_enabled: true,
+            cpu_overclock_percent: 100,
+            cpu_overclock_rem: 0,
             wait_loop: WaitLoopTracker::default(),
         };
         s.init_base_waitstates();
@@ -388,6 +394,7 @@ impl GbaState {
                 _ => {}
             }
         }
+        self.hw.detected_devices = self.hw.devices;
     }
 
     /// Recompute ROM/SRAM waitstate tables from `WAITCNT`.

@@ -23,10 +23,10 @@ mod timer;
 mod timing;
 mod video;
 
-use forge_arm7tdmi::Arm7Tdmi;
+use forge_arm7tdmi::{Arm7Tdmi, ArmBus};
 
 use crate::audio::GBA_CLOCK_HZ;
-use crate::gpio::HW_RUMBLE;
+use crate::gpio::{HW_RTC, HW_RUMBLE};
 use crate::memory::GbaState;
 pub use crate::savedata::SaveType;
 pub use crate::video::{SCREEN_HEIGHT, SCREEN_WIDTH, VIDEO_HORIZONTAL_LENGTH, VIDEO_TOTAL_LENGTH};
@@ -106,11 +106,48 @@ impl Gba {
         let start_cycle = self.state.timing.current_time(self.cpu.cycles) as u32;
         let limit = (VIDEO_TOTAL_LENGTH + VIDEO_HORIZONTAL_LENGTH) as u32;
 
-        while self.state.video.frame_counter == frame_counter
-            && (self.state.timing.current_time(self.cpu.cycles) as u32).wrapping_sub(start_cycle)
-                < limit
-        {
-            self.cpu.run_loop(&mut self.state);
+        if self.state.cpu_overclock_percent <= 100 {
+            while self.state.video.frame_counter == frame_counter
+                && (self.state.timing.current_time(self.cpu.cycles) as u32)
+                    .wrapping_sub(start_cycle)
+                    < limit
+            {
+                self.cpu.run_loop(&mut self.state);
+            }
+        } else {
+            let percent = i64::from(self.state.cpu_overclock_percent);
+            while self.state.video.frame_counter == frame_counter
+                && (self.state.timing.current_time(self.cpu.cycles) as u32)
+                    .wrapping_sub(start_cycle)
+                    < limit
+            {
+                if self.cpu.halted
+                    || self.state.cpu_blocked
+                    || self.cpu.cycles >= self.cpu.next_event
+                {
+                    self.state.process_events(&mut self.cpu);
+                    continue;
+                }
+                let before_master = self.state.timing.master_cycles;
+                let before_cycles = self.cpu.cycles;
+                let before_wait = self.state.wait_loop.stage;
+                self.cpu.step(&mut self.state);
+                if self.state.timing.master_cycles == before_master
+                    && !self.cpu.halted
+                    && !self.state.cpu_blocked
+                    && self.cpu.cycles > before_cycles
+                {
+                    let raw = i64::from(self.cpu.cycles - before_cycles);
+                    let is_wait_skip =
+                        raw > 64 && (before_wait >= 2 || self.state.wait_loop.stage >= 2);
+                    if !is_wait_skip {
+                        let num = raw * 100 + i64::from(self.state.cpu_overclock_rem);
+                        let scaled = (num / percent) as i32;
+                        self.state.cpu_overclock_rem = (num % percent) as u32;
+                        self.cpu.cycles = before_cycles + scaled;
+                    }
+                }
+            }
         }
     }
 
@@ -210,6 +247,96 @@ impl Gba {
     #[must_use]
     pub const fn rumble(&self) -> f32 {
         self.state.rumble_strength
+    }
+
+    /// Set the Boktai solar sensor brightness level (`0` = dark, `10` = full sunlight).
+    pub fn set_solar_level(&mut self, level: u8) {
+        let clamped = level.min(10);
+        self.state.hw.light_level = clamped;
+        self.state.hw.light_sample =
+            crate::gpio::CartridgeHardware::solar_sample_for_level(clamped);
+    }
+
+    /// Current Boktai solar sensor brightness level (`0..=10`).
+    #[must_use]
+    pub const fn solar_level(&self) -> u8 {
+        self.state.hw.light_level
+    }
+
+    /// Override S-3511A RTC presence (`0` = Auto, `1` = Force On, `2` = Off).
+    pub fn set_rtc_mode(&mut self, mode: u8) {
+        match mode {
+            1 => {
+                if (self.state.hw.devices & HW_RTC) == 0 {
+                    self.state.hw.init_rtc();
+                }
+            }
+            2 => {
+                self.state.hw.devices &= !HW_RTC;
+            }
+            _ => {
+                if (self.state.hw.detected_devices & HW_RTC) != 0 {
+                    if (self.state.hw.devices & HW_RTC) == 0 {
+                        self.state.hw.init_rtc();
+                    }
+                } else {
+                    self.state.hw.devices &= !HW_RTC;
+                }
+            }
+        }
+    }
+
+    /// Override Game Boy Player / cartridge rumble hardware presence (`0` = Auto, `1` = On, `2` = Off).
+    pub fn set_gbp_rumble_mode(&mut self, mode: u8) {
+        match mode {
+            1 => self.state.hw.devices |= HW_RUMBLE,
+            2 => {
+                self.state.hw.devices &= !HW_RUMBLE;
+                self.state.rumble_strength = 0.0;
+            }
+            _ => {
+                if (self.state.hw.detected_devices & HW_RUMBLE) != 0 {
+                    self.state.hw.devices |= HW_RUMBLE;
+                } else {
+                    self.state.hw.devices &= !HW_RUMBLE;
+                    self.state.rumble_strength = 0.0;
+                }
+            }
+        }
+    }
+
+    /// Set CPU clock speed multiplier percentage (`100` = exact stock 16.78 MHz, up to `400`).
+    ///
+    /// Scales only ARM7TDMI instruction execution rate while keeping master timing, PPU scanlines,
+    /// timers, DMA, Direct Sound FIFOs, and PSG audio locked to exact stock 16,777,216 Hz.
+    pub fn set_cpu_overclock_percent(&mut self, percent: u32) {
+        let clamped = percent.clamp(100, 400);
+        self.state.cpu_overclock_percent = clamped;
+        if clamped == 100 {
+            self.state.cpu_overclock_rem = 0;
+        }
+    }
+
+    /// Set PPU debug layer enable mask (bits 0..=3 = BG0..=BG3, bit 4 = OBJ; default `0x1F`).
+    pub fn set_layer_mask(&mut self, mask: u8) {
+        let masked = mask & 0x1F;
+        if self.state.video.layer_mask != masked {
+            self.state.video.layer_mask = masked;
+            self.state.video.mark_all_dirty();
+        }
+    }
+
+    /// Lift the per-scanline hardware OBJ cycle limit when `enabled` is true.
+    pub fn set_no_sprite_limit(&mut self, enabled: bool) {
+        if self.state.video.no_sprite_limit != enabled {
+            self.state.video.no_sprite_limit = enabled;
+            self.state.video.mark_all_dirty();
+        }
+    }
+
+    /// Set APU debug channel enable mask (bits 0..=3 = PSG Ch1..=Ch4, bit 4 = FIFO A, bit 5 = FIFO B).
+    pub fn set_audio_channel_mask(&mut self, mask: u8) {
+        self.state.audio.channel_mask = mask & 0x3F;
     }
 
     /// SHA-1 digest of the loaded ROM.
@@ -404,5 +531,49 @@ mod tests {
         assert_eq!(gba.frame(), &after_a_frame[..]);
         assert_eq!(gba.ewram(), &after_a_ewram[..]);
         assert_eq!(gba.iwram(), &after_a_iwram[..]);
+    }
+
+    #[test]
+    fn cpu_overclock_speeds_up_cpu_without_altering_audio_rate() {
+        // Counter loop in ROM: increments r0 every iteration and stores it at IWRAM[0].
+        let mut rom = vec![0u8; 0x400];
+        let program: &[u32] = &[
+            0xE3A0_1403, // mov r1, #0x03000000 (IWRAM)
+            0xE3A0_0000, // mov r0, #0
+            0xE280_0001, // add r0, r0, #1
+            0xE581_0000, // str r0, [r1]
+            0xEAFF_FFFC, // b -8 (back to add)
+        ];
+        for (i, &insn) in program.iter().enumerate() {
+            rom[i * 4..i * 4 + 4].copy_from_slice(&insn.to_le_bytes());
+        }
+
+        let run = |pct: u32| -> (u32, usize) {
+            let mut gba = Gba::new();
+            gba.load_rom(&rom);
+            gba.set_cpu_overclock_percent(pct);
+            for _ in 0..3 {
+                gba.run_frame(0);
+            }
+            let count = u32::from_le_bytes(gba.iwram()[..4].try_into().unwrap());
+            (count, gba.samples().len())
+        };
+
+        let (count_100, samples_100) = run(100);
+        let (count_200, samples_200) = run(200);
+        let (count_400, samples_400) = run(400);
+
+        // Audio sample count per frame must remain identical to stock (no pitch/tempo shift).
+        assert_eq!(samples_200, samples_100);
+        assert_eq!(samples_400, samples_100);
+        // CPU executes roughly 2x / 4x more loop iterations per frame.
+        assert!(
+            count_200 > (count_100 * 18) / 10 && count_200 < (count_100 * 22) / 10,
+            "expected ~2x iterations at 200%: stock={count_100}, oc200={count_200}"
+        );
+        assert!(
+            count_400 > (count_100 * 35) / 10 && count_400 < (count_100 * 44) / 10,
+            "expected ~4x iterations at 400%: stock={count_100}, oc400={count_400}"
+        );
     }
 }
