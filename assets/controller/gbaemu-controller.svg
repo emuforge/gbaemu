@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="Game Boy Advance Handheld">
+  <defs>
+    <linearGradient id="gbaShell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3730A3"/>
+      <stop offset="55%" stop-color="#27245C"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="gbaLcd" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+  </defs>
+  <!-- L and R shoulder bumpers -->
+  <path d="M46 66 C52 44 82 36 114 42 L112 58 C86 54 64 60 56 76 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.8"/>
+  <path d="M354 66 C348 44 318 36 286 42 L288 58 C314 54 336 60 344 76 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.8"/>
+  <!-- Sculpted wide GBA shell -->
+  <path d="M96 52 H304 C346 52 372 86 372 136 C372 188 348 224 306 224 C274 224 252 212 200 212 C148 212 126 224 94 224 C52 224 28 188 28 136 C28 86 54 52 96 52 Z" fill="url(#gbaShell)" stroke="#94A3B8" stroke-width="2.2"/>
+  <!-- Contoured side grip trims -->
+  <path d="M40 94 C32 114 32 158 42 182 C46 190 54 188 52 178 C46 156 46 118 52 98 C54 88 44 86 40 94 Z" fill="#334155" stroke="#64748B" stroke-width="1.2"/>
+  <path d="M360 94 C368 114 368 158 358 182 C354 190 346 188 348 178 C354 156 354 118 348 98 C346 88 356 86 360 94 Z" fill="#334155" stroke="#64748B" stroke-width="1.2"/>
+  <!-- Dark center screen bezel -->
+  <rect x="126" y="68" width="148" height="118" rx="12" fill="#0F172A" stroke="#64748B" stroke-width="1.8"/>
+  <!-- Power LED indicator -->
+  <circle cx="264" cy="90" r="3" fill="#22C55E" stroke="#86EFAC" stroke-width="0.9"/>
+  <!-- 3:2 TFT LCD display -->
+  <rect x="140" y="84" width="120" height="80" rx="2.5" fill="url(#gbaLcd)" stroke="#64748B" stroke-width="1.4"/>
+  <!-- Left D-pad -->
+  <circle cx="78" cy="122" r="24" fill="#171636" stroke="#475569" stroke-width="1.4"/>
+  <path d="M71 99 H85 V115 H101 V129 H85 V145 H71 V129 H55 V115 H71 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.5"/>
+  <circle cx="78" cy="122" r="4.2" fill="#1E293B" stroke="#94A3B8" stroke-width="1.1"/>
+  <!-- Start and Select pills below D-pad -->
+  <rect x="86" y="170" width="20" height="8" rx="4" transform="rotate(-14 96 174)" fill="#475569" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="86" y="192" width="20" height="8" rx="4" transform="rotate(-14 96 196)" fill="#475569" stroke="#CBD5E1" stroke-width="1.4"/>
+  <!-- Right B and A face buttons -->
+  <circle cx="302" cy="132" r="12.5" fill="#475569" stroke="#CBD5E1" stroke-width="1.7"/>
+  <circle cx="334" cy="114" r="12.5" fill="#475569" stroke="#CBD5E1" stroke-width="1.7"/>
+  <!-- Speaker grille slots -->
+  <line x1="296" y1="180" x2="322" y2="173" stroke="#64748B" stroke-width="1.8" stroke-linecap="round"/>
+  <line x1="298" y1="187" x2="324" y2="180" stroke="#64748B" stroke-width="1.8" stroke-linecap="round"/>
+  <line x1="300" y1="194" x2="326" y2="187" stroke="#64748B" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

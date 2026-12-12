@@ -19,3 +19,4 @@ crate-type = ["cdylib"]
 [dependencies]
 gbaemu = { path = "../gbaemu", default-features = false, features = ["lcd", "speed", "audio_filter", "debug_layers"] }
 forge-libretro.workspace = true
+forge-c.workspace = true
