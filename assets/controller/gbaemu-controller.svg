@@ -1,41 +1,121 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="Game Boy Advance Handheld">
   <defs>
-    <linearGradient id="gbaShell" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#3730A3"/>
-      <stop offset="55%" stop-color="#27245C"/>
-      <stop offset="100%" stop-color="#1E1B4B"/>
+    <linearGradient id="gbaPurple" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6B68C4"/>
+      <stop offset="10%" stop-color="#5552B0"/>
+      <stop offset="55%" stop-color="#48459B"/>
+      <stop offset="100%" stop-color="#373480"/>
     </linearGradient>
-    <linearGradient id="gbaLcd" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#334155"/>
+    <linearGradient id="gbaPurpleEdge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#423F8F"/>
+      <stop offset="15%" stop-color="#5754B2"/>
+      <stop offset="85%" stop-color="#5754B2"/>
+      <stop offset="100%" stop-color="#423F8F"/>
+    </linearGradient>
+    <linearGradient id="gbaGray" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#DDE2EC"/>
+      <stop offset="100%" stop-color="#AEB6C7"/>
+    </linearGradient>
+    <linearGradient id="gbaBtn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E2E7F0"/>
+      <stop offset="100%" stop-color="#BAC2D2"/>
+    </linearGradient>
+    <linearGradient id="gbaLens" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E222D"/>
+      <stop offset="100%" stop-color="#12151D"/>
+    </linearGradient>
+    <linearGradient id="gbaLcd" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="55%" stop-color="#334155"/>
       <stop offset="100%" stop-color="#1E293B"/>
     </linearGradient>
   </defs>
-  <!-- L and R shoulder bumpers -->
-  <path d="M46 66 C52 44 82 36 114 42 L112 58 C86 54 64 60 56 76 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.8"/>
-  <path d="M354 66 C348 44 318 36 286 42 L288 58 C314 54 336 60 344 76 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.8"/>
-  <!-- Sculpted wide GBA shell -->
-  <path d="M96 52 H304 C346 52 372 86 372 136 C372 188 348 224 306 224 C274 224 252 212 200 212 C148 212 126 224 94 224 C52 224 28 188 28 136 C28 86 54 52 96 52 Z" fill="url(#gbaShell)" stroke="#94A3B8" stroke-width="2.2"/>
-  <!-- Contoured side grip trims -->
-  <path d="M40 94 C32 114 32 158 42 182 C46 190 54 188 52 178 C46 156 46 118 52 98 C54 88 44 86 40 94 Z" fill="#334155" stroke="#64748B" stroke-width="1.2"/>
-  <path d="M360 94 C368 114 368 158 358 182 C354 190 346 188 348 178 C354 156 354 118 348 98 C346 88 356 86 360 94 Z" fill="#334155" stroke="#64748B" stroke-width="1.2"/>
-  <!-- Dark center screen bezel -->
-  <rect x="126" y="68" width="148" height="118" rx="12" fill="#0F172A" stroke="#64748B" stroke-width="1.8"/>
-  <!-- Power LED indicator -->
-  <circle cx="264" cy="90" r="3" fill="#22C55E" stroke="#86EFAC" stroke-width="0.9"/>
-  <!-- 3:2 TFT LCD display -->
-  <rect x="140" y="84" width="120" height="80" rx="2.5" fill="url(#gbaLcd)" stroke="#64748B" stroke-width="1.4"/>
-  <!-- Left D-pad -->
-  <circle cx="78" cy="122" r="24" fill="#171636" stroke="#475569" stroke-width="1.4"/>
-  <path d="M71 99 H85 V115 H101 V129 H85 V145 H71 V129 H55 V115 H71 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.5"/>
-  <circle cx="78" cy="122" r="4.2" fill="#1E293B" stroke="#94A3B8" stroke-width="1.1"/>
-  <!-- Start and Select pills below D-pad -->
-  <rect x="86" y="170" width="20" height="8" rx="4" transform="rotate(-14 96 174)" fill="#475569" stroke="#CBD5E1" stroke-width="1.4"/>
-  <rect x="86" y="192" width="20" height="8" rx="4" transform="rotate(-14 96 196)" fill="#475569" stroke="#CBD5E1" stroke-width="1.4"/>
-  <!-- Right B and A face buttons -->
-  <circle cx="302" cy="132" r="12.5" fill="#475569" stroke="#CBD5E1" stroke-width="1.7"/>
-  <circle cx="334" cy="114" r="12.5" fill="#475569" stroke="#CBD5E1" stroke-width="1.7"/>
-  <!-- Speaker grille slots -->
-  <line x1="296" y1="180" x2="322" y2="173" stroke="#64748B" stroke-width="1.8" stroke-linecap="round"/>
-  <line x1="298" y1="187" x2="324" y2="180" stroke="#64748B" stroke-width="1.8" stroke-linecap="round"/>
-  <line x1="300" y1="194" x2="326" y2="187" stroke="#64748B" stroke-width="1.8" stroke-linecap="round"/>
+
+  <!-- Sculpted light-gray L and R shoulder triggers sitting ABOVE the downward-sloping shoulders -->
+  <path d="M 32 62 C 36 46 50 38 74 35 L 116 32 C 110 42 94 48 72 52 C 52 55 40 58 34 65 Z"
+        fill="url(#gbaGray)" stroke="#94A3B8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M 368 62 C 364 46 350 38 326 35 L 284 32 C 290 42 306 48 328 52 C 348 55 360 58 366 65 Z"
+        fill="url(#gbaGray)" stroke="#94A3B8" stroke-width="1.4" stroke-linejoin="round"/>
+
+  <!-- Thin light-gray outer side bumper rims hugging the left and right edges and lower corners -->
+  <path d="M 33 72 C 26 104 22 144 25 178 C 27 197 37 207 52 211 L 56 205 C 43 201 34 192 32 175 C 29 143 32 106 39 74 Z"
+        fill="url(#gbaGray)" stroke="#94A3B8" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M 367 72 C 374 104 378 144 375 178 C 373 197 363 207 348 211 L 344 205 C 357 201 366 192 368 175 C 371 143 368 106 361 74 Z"
+        fill="url(#gbaGray)" stroke="#94A3B8" stroke-width="1.2" stroke-linejoin="round"/>
+
+  <!-- Authentic AGB-001 purple shell: flat high center top, downward-sloping shoulders, tapered sides, and deep gently bowed convex bottom -->
+  <path d="M 128 28
+           L 272 28
+           C 288 28 302 38 320 44
+           C 338 50 356 50 363 60
+           C 368 72 372 114 371 164
+           C 371 188 362 201 342 207
+           C 314 215 286 225 256 229
+           Q 200 235 144 229
+           C 114 225 86 215 58 207
+           C 38 201 29 188 29 164
+           C 28 114 32 72 37 60
+           C 44 50 62 50 80 44
+           C 98 38 112 28 128 28 Z"
+        fill="url(#gbaPurple)" stroke="#C7D2FE" stroke-width="1.8" stroke-linejoin="round"/>
+
+  <!-- Subtle inner top bevel highlight along the flat crown and sloping shoulders -->
+  <path d="M 44 63 C 52 55 68 55 85 49 C 102 43 115 34 130 34 L 270 34 C 285 34 298 43 315 49 C 332 55 348 55 356 63"
+        fill="none" stroke="#9EA0E8" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>
+
+  <!-- Dark curved-top and curved-bottom screen bezel (brand-free) -->
+  <path d="M 136 56
+           Q 200 50 264 56
+           C 272 57 275 63 276 75
+           C 278 106 278 138 276 164
+           C 275 174 269 179 258 182
+           Q 200 191 142 182
+           C 131 179 125 174 124 164
+           C 122 138 122 106 124 75
+           C 125 63 128 57 136 56 Z"
+        fill="url(#gbaLens)" stroke="#2E3252" stroke-width="1.8"/>
+
+  <!-- 3:2 TFT LCD screen (126 x 84) -->
+  <rect x="137" y="69" width="126" height="84" rx="2" fill="url(#gbaLcd)" stroke="#475569" stroke-width="1.3"/>
+  <path d="M 140 72 L 188 72 L 140 120 Z" fill="#FFFFFF" fill-opacity="0.06"/>
+
+  <!-- Power LED on the upper-right purple shell (authentic position outside the dark bezel) -->
+  <circle cx="301" cy="62" r="5" fill="#2A2766"/>
+  <circle cx="301" cy="62" r="3" fill="#84CC16" stroke="#D9F99D" stroke-width="0.9"/>
+
+  <!-- Left cross D-pad inside authentic cross-shaped recess -->
+  <path d="M 71 91 H 91 V 105 H 105 V 125 H 91 V 139 H 71 V 125 H 57 V 105 H 71 Z"
+        fill="#242254" stroke="#312E70" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M 73.5 93.5 H 88.5 V 107.5 H 102.5 V 122.5 H 88.5 V 136.5 H 73.5 V 122.5 H 59.5 V 107.5 H 73.5 Z"
+        fill="url(#gbaBtn)" stroke="#F1F5F9" stroke-width="1.2" stroke-linejoin="round"/>
+  <!-- Subtle D-pad directional triangles and center dimple -->
+  <polygon points="81,96.5 77.5,102 84.5,102" fill="#94A3B8"/>
+  <polygon points="81,133.5 77.5,128 84.5,128" fill="#94A3B8"/>
+  <polygon points="62.5,115 68,111.5 68,118.5" fill="#94A3B8"/>
+  <polygon points="99.5,115 94,111.5 94,118.5" fill="#94A3B8"/>
+  <circle cx="81" cy="115" r="3.6" fill="#B6BFD0" stroke="#94A3B8" stroke-width="0.8"/>
+
+  <!-- Start and Select: angled recessed pill channels with small round gray buttons on their right ends -->
+  <g transform="rotate(16 88 164)">
+    <rect x="70" y="157" width="38" height="13" rx="6.5" fill="#35327A" stroke="#6B68C4" stroke-width="1"/>
+  </g>
+  <circle cx="101" cy="168" r="5.2" fill="url(#gbaBtn)" stroke="#242254" stroke-width="1.2"/>
+
+  <g transform="rotate(16 88 186)">
+    <rect x="70" y="179" width="38" height="13" rx="6.5" fill="#35327A" stroke="#6B68C4" stroke-width="1"/>
+  </g>
+  <circle cx="101" cy="190" r="5.2" fill="url(#gbaBtn)" stroke="#242254" stroke-width="1.2"/>
+
+  <!-- Right B and A circular face buttons in authentic AGB-001 diagonal placement -->
+  <circle cx="303" cy="121" r="13" fill="#242254"/>
+  <circle cx="303" cy="120" r="11" fill="url(#gbaBtn)" stroke="#F1F5F9" stroke-width="1.2"/>
+  <circle cx="334" cy="109" r="13" fill="#242254"/>
+  <circle cx="334" cy="108" r="11" fill="url(#gbaBtn)" stroke="#F1F5F9" stroke-width="1.2"/>
+
+  <!-- Authentic 5-slot diagonal speaker grille below B and A -->
+  <line x1="295" y1="164" x2="328" y2="155" stroke="#1E1B4B" stroke-width="2.6" stroke-linecap="round"/>
+  <line x1="295" y1="172" x2="329" y2="163" stroke="#1E1B4B" stroke-width="2.6" stroke-linecap="round"/>
+  <line x1="295" y1="180" x2="329" y2="171" stroke="#1E1B4B" stroke-width="2.6" stroke-linecap="round"/>
+  <line x1="295" y1="188" x2="328" y2="179" stroke="#1E1B4B" stroke-width="2.6" stroke-linecap="round"/>
+  <line x1="295" y1="196" x2="326" y2="188" stroke="#1E1B4B" stroke-width="2.6" stroke-linecap="round"/>
 </svg>

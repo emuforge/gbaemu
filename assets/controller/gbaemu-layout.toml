@@ -7,8 +7,8 @@ id = "up"
 label = "Up"
 group = "dpad"
 shape = "dpad_arm"
-x = 0.195
-y = 0.408
+x = 0.202
+y = 0.388
 r = 0.028
 analog = false
 
@@ -17,8 +17,8 @@ id = "down"
 label = "Down"
 group = "dpad"
 shape = "dpad_arm"
-x = 0.195
-y = 0.531
+x = 0.202
+y = 0.496
 r = 0.028
 analog = false
 
@@ -27,8 +27,8 @@ id = "left"
 label = "Left"
 group = "dpad"
 shape = "dpad_arm"
-x = 0.155
-y = 0.469
+x = 0.168
+y = 0.442
 r = 0.028
 analog = false
 
@@ -37,8 +37,8 @@ id = "right"
 label = "Right"
 group = "dpad"
 shape = "dpad_arm"
-x = 0.235
-y = 0.469
+x = 0.238
+y = 0.442
 r = 0.028
 analog = false
 
@@ -47,11 +47,11 @@ id = "l"
 label = "L"
 group = "shoulder"
 shape = "pill"
-x = 0.195
-y = 0.188
-r = 0.055
-w = 0.145
-h = 0.068
+x = 0.185
+y = 0.175
+r = 0.052
+w = 0.180
+h = 0.075
 analog = false
 
 [[control]]
@@ -59,35 +59,31 @@ id = "r"
 label = "R"
 group = "shoulder"
 shape = "pill"
-x = 0.805
-y = 0.188
-r = 0.055
-w = 0.145
-h = 0.068
+x = 0.815
+y = 0.175
+r = 0.052
+w = 0.180
+h = 0.075
 analog = false
 
 [[control]]
 id = "start"
 label = "Start"
 group = "center"
-shape = "pill"
-x = 0.240
-y = 0.669
-r = 0.025
-w = 0.052
-h = 0.036
+shape = "circle"
+x = 0.252
+y = 0.646
+r = 0.022
 analog = false
 
 [[control]]
 id = "select"
 label = "Select"
 group = "center"
-shape = "pill"
-x = 0.240
-y = 0.754
-r = 0.025
-w = 0.052
-h = 0.036
+shape = "circle"
+x = 0.252
+y = 0.731
+r = 0.022
 analog = false
 
 [[control]]
@@ -95,9 +91,9 @@ id = "b"
 label = "B"
 group = "face"
 shape = "circle"
-x = 0.755
-y = 0.508
-r = 0.031
+x = 0.758
+y = 0.462
+r = 0.032
 analog = false
 
 [[control]]
@@ -106,6 +102,6 @@ label = "A"
 group = "face"
 shape = "circle"
 x = 0.835
-y = 0.438
-r = 0.031
+y = 0.415
+r = 0.032
 analog = false
