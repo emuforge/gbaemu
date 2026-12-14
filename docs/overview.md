@@ -1,20 +1,37 @@
-# Game Boy Advance games
+# Game Boy Advance games, straight from the ROM
 
-gbaemu plays Game Boy Advance games from `.gba` files (including inside `.zip` archives)
-without needing a BIOS dump. [Status](status.md) says what works and
-[Performance](performance.md) covers how the core is optimized in safe Rust without trading
-accuracy.
+gbaemu plays Game Boy Advance games and homebrew from `.gba` files (including inside `.zip`
+archives). **No BIOS dump is needed:** games boot directly with a built-in MPL-2.0 high-level
+BIOS (`bios.rs` and `hle_bios.rs`), so your game file is the only file required.
+
+Builds are published for Linux (x86-64 and arm64, glibc and musl), macOS (universal), iOS
+(arm64), Windows (x86-64), Android (arm64), and WebAssembly, as standalone apps, libretro /
+`forge-c` cores, and a zero-import Wasm core. [Using gbaemu](using.md) covers controls and
+settings, [Status](status.md) says what is implemented and what is missing, and
+[Performance](performance.md) explains the bit-exact safe-Rust optimizations.
 
 ## Where it comes from
 
-gbaemu is a Rust port of [mGBA](https://github.com/mgba-emu/mgba) (MPL-2.0) by Jeffrey Pfau
-and its contributors, with gratitude for their hardware research and high-level BIOS.
-[The credits](../ATTRIBUTION.md) name the exact commit and every ported part.
+gbaemu is a safe-Rust port of [mGBA](https://github.com/mgba-emu/mgba) (MPL-2.0) by Jeffrey Pfau
+and its contributors. The ARM7TDMI CPU, memory bus and waitstate model, event scheduler, DMA,
+timers, software PPU, APU, HLE BIOS, cartridge saves, and GPIO devices follow mGBA's design and
+research. [Attribution](../ATTRIBUTION.md) names the exact commit and every ported part.
 
 ## What we added
 
-- A reusable safe-Rust ARM7TDMI core in `forge-arm7tdmi`, shared across emuforge emulators.
-- Bit-exact safe-Rust optimizations (generic wait-loop fast-forwarding, L1i-sized ARM/Thumb
-  loops, and tile-at-a-time PPU rendering).
-- Integration with forge's standalone app, menu, savestates, libretro adapter, and
-  compatibility lab.
+- **Reusable safe-Rust ARM7TDMI core (`forge-arm7tdmi`).** The ARMv4T / Thumb CPU lives in
+  `emuforge/forge` with `#![forbid(unsafe_code)]`, shared across emuforge emulators that use an
+  ARM7TDMI (such as gbaemu and dsemu).
+- **Bit-exact safe-Rust optimizations.** Generic wait-loop fast-forwarding, L1i-sized split ARM and
+  Thumb loops, fast-path memory fetches and `LDM`/`STM` bursts, and tile-at-a-time Mode 0 and
+  sprite rendering cut core frame time by 41.9% (geometric mean across 8 measured games) with zero
+  differences in memory, picture, audio, or savestates ([Performance](performance.md)).
+- **Shared emuforge app, extras, and multi-target cores.** Standalone `forge-app` builds with
+  overlay menu, ten savestate slots, rewind and fast forward, gamepad rumble, default-built
+  extras (LCD color correction, frame blending, audio low-pass filter, true ARM7TDMI CPU clock
+  overclock keeping master timing and audio at 16.78 MHz, deterministic A/B autofire, and
+  video/audio debug layer toggles), dual libretro + `forge-c` v0.2 libraries, and zero-import
+  WebAssembly ([Features](features.md)).
+- **Systematic testing and compatibility lab.** Verified against SingleStepTests, hardware test
+  suites, and headless `gbaemu-lab` sweeps; live per-game results belong in the
+  [compatibility database](https://emuforge.org/emulators/gbaemu/compatibility/).
