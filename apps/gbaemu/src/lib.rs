@@ -195,7 +195,10 @@ fn held_buttons(held: u32) -> u16 {
 struct Game {
     gba: Gba,
     data: Vec<u8>,
+    #[cfg(feature = "audio_filter")]
     sound: Vec<i16>,
+    #[cfg(feature = "audio_filter")]
+    sound_filtered: bool,
     battery: Option<Vec<u8>>,
     #[cfg(feature = "lcd")]
     color_corrector: LcdColorCorrector,
@@ -257,7 +260,10 @@ impl Game {
         Ok(Self {
             gba,
             data: game.to_vec(),
+            #[cfg(feature = "audio_filter")]
             sound: Vec::new(),
+            #[cfg(feature = "audio_filter")]
+            sound_filtered: false,
             battery,
             #[cfg(feature = "lcd")]
             color_corrector,
@@ -296,11 +302,14 @@ impl Console for Game {
         #[cfg(not(feature = "autofire"))]
         let buttons = input[0].buttons;
         self.gba.run_frame(held_buttons(buttons));
-        self.sound.clear();
-        self.sound.extend_from_slice(self.gba.samples());
         #[cfg(feature = "audio_filter")]
         if self.audio_lowpass {
+            self.sound.clear();
+            self.sound.extend_from_slice(self.gba.samples());
             apply_lowpass_i16(&mut self.sound, &mut self.lowpass_prev);
+            self.sound_filtered = true;
+        } else {
+            self.sound_filtered = false;
         }
         if self.gba.battery_dirty() {
             self.gba.clear_battery_dirty();
@@ -316,6 +325,7 @@ impl Console for Game {
         #[cfg(feature = "audio_filter")]
         {
             self.lowpass_prev = [0; 2];
+            self.sound_filtered = false;
         }
         #[cfg(feature = "autofire")]
         self.autofire.reset();
@@ -341,7 +351,11 @@ impl Console for Game {
     }
 
     fn sound(&self) -> &[i16] {
-        &self.sound
+        #[cfg(feature = "audio_filter")]
+        if self.sound_filtered {
+            return &self.sound;
+        }
+        self.gba.samples()
     }
 
     fn sound_rate(&self) -> f64 {
@@ -428,6 +442,7 @@ impl Console for Game {
         #[cfg(feature = "audio_filter")]
         {
             self.lowpass_prev = [0; 2];
+            self.sound_filtered = false;
         }
         #[cfg(feature = "autofire")]
         self.autofire.reset();
@@ -532,6 +547,9 @@ mod tests {
         }
         #[cfg(feature = "autofire")]
         assert_eq!(game.autofire.frame(), 0);
+        // Zero-copy audio when audio_lowpass is off: sound() borrows directly from core buffer.
+        assert_eq!(game.sound().as_ptr(), game.gba.samples().as_ptr());
+        assert_eq!(game.sound().len(), game.gba.samples().len());
     }
 
     #[test]
