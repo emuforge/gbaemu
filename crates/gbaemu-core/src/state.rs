@@ -396,6 +396,7 @@ impl Stateful for Gba {
             }
             self.state.video.mark_all_dirty();
             self.state.video.write_oam_notify();
+            self.state.audio.recompute_resample_step();
             // Validate timing bitmask only references valid events.
             self.state.timing.active &= (1u16 << EventKind::COUNT) - 1;
             self.state.wait_loop.reset();

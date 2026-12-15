@@ -201,6 +201,8 @@ pub struct Audio {
 
     /// Target host output rate (Hz, e.g. 48,000).
     pub output_rate: u32,
+    /// Cached 16.16 fixed-point resampling step (`(native_rate << 16) / output_rate`).
+    pub resample_step: u64,
     /// Fixed-point 16.16 resampling phase within native samples.
     pub resample_phase: u64,
     /// Previous native sample for linear interpolation.
@@ -260,17 +262,31 @@ impl Audio {
             sample_index: 0,
             current_samples: [(0, 0); MAX_BATCH_SAMPLES],
             output_rate: 48_000,
+            resample_step: 0,
             resample_phase: 0,
             prev_sample: (0, 0),
             out_buffer: Vec::with_capacity(2048),
             headless: false,
             channel_mask: 0x3F,
         };
+        a.recompute_resample_step();
         a.ch1.sweep.time = 8;
         a.ch1.envelope.dead = 2;
         a.ch2.envelope.dead = 2;
         a.ch4.envelope.dead = 2;
         a
+    }
+
+    /// Recompute the cached 16.16 fixed-point resampling step after `output_rate` or
+    /// `sample_interval` changes.
+    #[inline]
+    pub fn recompute_resample_step(&mut self) {
+        self.resample_step = if self.output_rate > 0 && self.sample_interval > 0 {
+            let native_rate = (GBA_CLOCK_HZ / self.sample_interval) as u64;
+            (native_rate << 16) / u64::from(self.output_rate)
+        } else {
+            0
+        };
     }
 
     pub fn reset(&mut self, timing: &mut Timing, cpu_cycles: i32, next_event: &mut i32) {
@@ -279,6 +295,7 @@ impl Audio {
         let channel_mask = self.channel_mask;
         *self = Self::new();
         self.output_rate = output_rate;
+        self.recompute_resample_step();
         self.headless = headless;
         self.channel_mask = channel_mask;
 
@@ -590,6 +607,7 @@ impl Audio {
         let res = self.resolution();
         self.sample_interval = 0x200 >> res;
         if old_interval != self.sample_interval {
+            self.recompute_resample_step();
             let dt = now.wrapping_sub(self.last_sample);
             let idx = (dt >> (9 - res)) as usize;
             self.sample_index = if idx >= MAX_BATCH_SAMPLES { 0 } else { idx };
@@ -714,9 +732,14 @@ impl Audio {
             let period = 4 * (2048 - self.ch1.frequency) * 4;
             let diff = timestamp.wrapping_sub(self.ch1.last_update);
             if diff >= period && period > 0 {
-                let steps = diff / period;
-                self.ch1.index = (self.ch1.index.wrapping_add(steps as u8)) & 7;
-                self.ch1.last_update = self.ch1.last_update.wrapping_add(steps * period);
+                if diff < period * 2 {
+                    self.ch1.index = (self.ch1.index.wrapping_add(1)) & 7;
+                    self.ch1.last_update = self.ch1.last_update.wrapping_add(period);
+                } else {
+                    let steps = diff / period;
+                    self.ch1.index = (self.ch1.index.wrapping_add(steps as u8)) & 7;
+                    self.ch1.last_update = self.ch1.last_update.wrapping_add(steps * period);
+                }
                 update_square_sample(&mut self.ch1);
             }
         }
@@ -728,9 +751,14 @@ impl Audio {
             let period = 4 * (2048 - self.ch2.frequency) * 4;
             let diff = timestamp.wrapping_sub(self.ch2.last_update);
             if diff >= period && period > 0 {
-                let steps = diff / period;
-                self.ch2.index = (self.ch2.index.wrapping_add(steps as u8)) & 7;
-                self.ch2.last_update = self.ch2.last_update.wrapping_add(steps * period);
+                if diff < period * 2 {
+                    self.ch2.index = (self.ch2.index.wrapping_add(1)) & 7;
+                    self.ch2.last_update = self.ch2.last_update.wrapping_add(period);
+                } else {
+                    let steps = diff / period;
+                    self.ch2.index = (self.ch2.index.wrapping_add(steps as u8)) & 7;
+                    self.ch2.last_update = self.ch2.last_update.wrapping_add(steps * period);
+                }
                 update_square_sample(&mut self.ch2);
             }
         }
@@ -738,7 +766,7 @@ impl Audio {
             let period = 2 * (2048 - self.ch3.rate) * 4;
             let diff = timestamp.wrapping_sub(self.ch3.next_update);
             if diff >= 0 && period > 0 {
-                let steps = (diff / period) + 1;
+                let steps = if diff < period { 1 } else { (diff / period) + 1 };
                 let volume_shift = match self.ch3.volume {
                     0 => 4,
                     1 => 0,
@@ -900,35 +928,83 @@ impl Audio {
         let shift_a = u32::from(!self.volume_ch_a);
         let shift_b = u32::from(!self.volume_ch_b);
 
-        while dt >= self.sample_interval && s < max_sample {
-            let t = self.last_sample.wrapping_add((s as i32) * self.sample_interval);
-            self.run_psg(t, 0xF);
-            let (mut l, mut r) = self.sample_psg();
-            l >>= psg_shift;
-            r >>= psg_shift;
+        if dt >= self.sample_interval && s < max_sample {
+            let t_first = self.last_sample.wrapping_add((s as i32) * self.sample_interval);
+            let t_last =
+                self.last_sample.wrapping_add(((max_sample - 1) as i32) * self.sample_interval);
+            let psg_active = self.enable
+                && (self.playing_ch1
+                    || self.playing_ch2
+                    || self.playing_ch3
+                    || self.playing_ch4
+                    || t_first.wrapping_sub(self.ch1.last_update) > 0x4000_0000
+                    || t_last.wrapping_sub(self.ch1.last_update) > 0x4000_0000
+                    || t_first.wrapping_sub(self.ch2.last_update) > 0x4000_0000
+                    || t_last.wrapping_sub(self.ch2.last_update) > 0x4000_0000);
 
-            if (self.channel_mask & 0x10) != 0 {
-                let sa = (i32::from(self.ch_a.samples[s]) << 2) >> shift_a;
-                if self.ch_a_left {
-                    l += sa;
+            if !psg_active {
+                let (mut base_l, mut base_r) = self.sample_psg();
+                base_l >>= psg_shift;
+                base_r >>= psg_shift;
+                let en_a = (self.channel_mask & 0x10) != 0;
+                let en_b = (self.channel_mask & 0x20) != 0;
+                while dt >= self.sample_interval && s < max_sample {
+                    let mut l = base_l;
+                    let mut r = base_r;
+                    if en_a {
+                        let sa = (i32::from(self.ch_a.samples[s]) << 2) >> shift_a;
+                        if self.ch_a_left {
+                            l += sa;
+                        }
+                        if self.ch_a_right {
+                            r += sa;
+                        }
+                    }
+                    if en_b {
+                        let sb = (i32::from(self.ch_b.samples[s]) << 2) >> shift_b;
+                        if self.ch_b_left {
+                            l += sb;
+                        }
+                        if self.ch_b_right {
+                            r += sb;
+                        }
+                    }
+                    self.current_samples[s] = (self.apply_bias(l), self.apply_bias(r));
+                    s += 1;
+                    dt -= self.sample_interval;
                 }
-                if self.ch_a_right {
-                    r += sa;
+            } else {
+                while dt >= self.sample_interval && s < max_sample {
+                    let t = self.last_sample.wrapping_add((s as i32) * self.sample_interval);
+                    self.run_psg(t, 0xF);
+                    let (mut l, mut r) = self.sample_psg();
+                    l >>= psg_shift;
+                    r >>= psg_shift;
+
+                    if (self.channel_mask & 0x10) != 0 {
+                        let sa = (i32::from(self.ch_a.samples[s]) << 2) >> shift_a;
+                        if self.ch_a_left {
+                            l += sa;
+                        }
+                        if self.ch_a_right {
+                            r += sa;
+                        }
+                    }
+                    if (self.channel_mask & 0x20) != 0 {
+                        let sb = (i32::from(self.ch_b.samples[s]) << 2) >> shift_b;
+                        if self.ch_b_left {
+                            l += sb;
+                        }
+                        if self.ch_b_right {
+                            r += sb;
+                        }
+                    }
+
+                    self.current_samples[s] = (self.apply_bias(l), self.apply_bias(r));
+                    s += 1;
+                    dt -= self.sample_interval;
                 }
             }
-            if (self.channel_mask & 0x20) != 0 {
-                let sb = (i32::from(self.ch_b.samples[s]) << 2) >> shift_b;
-                if self.ch_b_left {
-                    l += sb;
-                }
-                if self.ch_b_right {
-                    r += sb;
-                }
-            }
-
-            self.current_samples[s] = (self.apply_bias(l), self.apply_bias(r));
-            s += 1;
-            dt -= self.sample_interval;
         }
 
         self.sample_index = s;
@@ -955,8 +1031,7 @@ impl Audio {
         self.ch_b.samples.fill(last_b);
 
         if !self.headless && self.output_rate > 0 {
-            let native_rate = (GBA_CLOCK_HZ / self.sample_interval) as u64;
-            let step = (native_rate << 16) / u64::from(self.output_rate);
+            let step = self.resample_step;
             for i in 0..count {
                 let cur = self.current_samples[i];
                 let prev = self.prev_sample;
@@ -1128,4 +1203,89 @@ fn update_sweep(ch: &mut PsgSquare, initial: bool) -> bool {
 fn update_square_sample(ch: &mut PsgSquare) {
     ch.sample = SQUARE_DUTY[usize::from(ch.envelope.duty)][usize::from(ch.index)]
         * ch.envelope.current_volume;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_resample_step_stays_in_sync_with_rate_and_soundbias() {
+        let mut a = Audio::new();
+        let expected = |a: &Audio| {
+            let native_rate = (GBA_CLOCK_HZ / a.sample_interval) as u64;
+            (native_rate << 16) / u64::from(a.output_rate)
+        };
+        assert_eq!(a.resample_step, expected(&a));
+
+        for res in 0u16..4 {
+            a.write_soundbias((res << 14) | 0x200, 0);
+            assert_eq!(a.resample_step, expected(&a));
+        }
+        a.output_rate = 44_100;
+        a.recompute_resample_step();
+        assert_eq!(a.resample_step, expected(&a));
+
+        let mut timing = Timing::new();
+        let mut next_event = i32::MAX;
+        a.reset(&mut timing, 0, &mut next_event);
+        assert_eq!(a.output_rate, 44_100);
+        assert_eq!(a.resample_step, expected(&a));
+    }
+
+    #[test]
+    fn idle_psg_fast_path_preserves_fifo_mixing_and_wraparound_guard() {
+        let mut a = Audio::new();
+        a.enable = true;
+        a.ch_a_left = true;
+        a.ch_a_right = true;
+        a.volume_ch_a = true;
+        a.ch_a.samples.fill(64);
+        a.sample_up_to(AUDIO_SAMPLE_INTERVAL);
+        assert_ne!(a.current_samples[0], (0, 0));
+        assert_eq!(a.current_samples[0], a.current_samples[1]);
+
+        // Timestamp wraparound guard (> 0x4000_0000) must still advance ch1.last_update when idle.
+        let mut b = Audio::new();
+        b.enable = true;
+        b.ch1.frequency = 1024;
+        b.ch1.last_update = 0;
+        b.last_sample = 0x4000_0200;
+        b.sample_up_to(0x4000_0600);
+        assert_ne!(b.ch1.last_update, 0);
+    }
+
+    #[test]
+    fn run_psg_single_wrap_matches_multi_wrap() {
+        let mut single = Audio::new();
+        let mut multi = Audio::new();
+        for a in [&mut single, &mut multi] {
+            a.enable = true;
+            a.playing_ch1 = true;
+            a.ch1.frequency = 1024;
+            a.ch1.envelope.current_volume = 12;
+            a.ch1.envelope.dead = 0;
+            a.ch1.envelope.duty = 2;
+            a.playing_ch3 = true;
+            a.ch3.rate = 1024;
+            a.ch3.volume = 1;
+            a.ch3.wavedata = [0x1234_5678; 8];
+        }
+        let period1 = 4 * (2048 - 1024) * 4;
+        let period3 = 2 * (2048 - 1024) * 4;
+        // Advance single 3x one period at a time, and multi 1x by 3 periods.
+        for k in 1..=3 {
+            single.run_psg(k * period1, 0x1);
+            single.run_psg((k - 1) * period3, 0x4);
+        }
+        multi.run_psg(3 * period1, 0x1);
+        multi.run_psg(2 * period3, 0x4);
+
+        assert_eq!(single.ch1.index, multi.ch1.index);
+        assert_eq!(single.ch1.last_update, multi.ch1.last_update);
+        assert_eq!(single.ch1.sample, multi.ch1.sample);
+        assert_eq!(single.ch3.wavedata, multi.ch3.wavedata);
+        assert_eq!(single.ch3.next_update, multi.ch3.next_update);
+        assert_eq!(single.ch3.sample, multi.ch3.sample);
+    }
 }

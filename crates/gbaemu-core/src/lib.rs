@@ -178,6 +178,7 @@ impl Gba {
     /// Configure the host audio sample rate in Hz (default `48,000`).
     pub fn set_sample_rate(&mut self, rate: u32) {
         self.state.audio.output_rate = rate.max(8_000);
+        self.state.audio.recompute_resample_step();
     }
 
     /// Toggle headless mode (skips pixel rasterization and audio resampling for fast sweeps).
