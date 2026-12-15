@@ -2126,26 +2126,6 @@ impl GbaState {
     }
     #[cold]
     #[inline(never)]
-    fn fetch32_slow(&self, off: usize) -> u32 {
-        match self.fetch_region {
-            FetchRegion::Ewram => read_u32_le(&*self.ewram, off),
-            FetchRegion::Bios => read_u32_le(&HLE_BIOS, off),
-            FetchRegion::Palette => {
-                let idx = off >> 1;
-                u32::from(self.video.palette[idx]) | (u32::from(self.video.palette[idx + 1]) << 16)
-            }
-            FetchRegion::VramLo => read_u32_le(&*self.video.vram, off),
-            FetchRegion::VramHi => read_u32_le(&*self.video.vram, 0x10000 + off),
-            FetchRegion::Oam => {
-                let idx = off >> 1;
-                u32::from(self.video.oam[idx]) | (u32::from(self.video.oam[idx + 1]) << 16)
-            }
-            _ => DEADBEEF_WORD,
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
     fn fetch16_slow(&self, off: usize) -> u16 {
         match self.fetch_region {
             FetchRegion::Ewram => read_u16_le(&*self.ewram, off),
@@ -2473,7 +2453,19 @@ impl ArmBus for GbaState {
         match self.fetch_region {
             FetchRegion::Iwram => read_u32_le(&*self.iwram, off),
             FetchRegion::Rom => read_u32_le(&self.rom, off),
-            _ => self.fetch32_slow(off),
+            FetchRegion::Ewram => read_u32_le(&*self.ewram, off),
+            FetchRegion::Bios => read_u32_le(&HLE_BIOS, off),
+            FetchRegion::VramLo => read_u32_le(&*self.video.vram, off),
+            FetchRegion::VramHi => read_u32_le(&*self.video.vram, 0x10000 + off),
+            FetchRegion::Palette => {
+                let idx = off >> 1;
+                u32::from(self.video.palette[idx]) | (u32::from(self.video.palette[idx + 1]) << 16)
+            }
+            FetchRegion::Oam => {
+                let idx = off >> 1;
+                u32::from(self.video.oam[idx]) | (u32::from(self.video.oam[idx + 1]) << 16)
+            }
+            FetchRegion::Dead => DEADBEEF_WORD,
         }
     }
 
@@ -3006,6 +2998,36 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn inline_fetch32_reads_every_fetch_region() {
+        let mut gba = GbaState::new();
+        gba.load_rom(&0x1122_3344u32.to_le_bytes());
+        gba.iwram[0..4].copy_from_slice(&0x2233_4455u32.to_le_bytes());
+        gba.ewram[0..4].copy_from_slice(&0x3344_5566u32.to_le_bytes());
+        gba.video.vram[0..4].copy_from_slice(&0x4455_6677u32.to_le_bytes());
+        gba.video.vram[0x10000..0x10004].copy_from_slice(&0x5566_7788u32.to_le_bytes());
+        gba.video.palette[0] = 0x1234;
+        gba.video.palette[1] = 0x5678;
+        gba.video.oam[0] = 0x9ABC;
+        gba.video.oam[1] = 0xDEF0;
+
+        let cases = [
+            (FetchRegion::Rom, 0x1122_3344),
+            (FetchRegion::Iwram, 0x2233_4455),
+            (FetchRegion::Ewram, 0x3344_5566),
+            (FetchRegion::Bios, read_u32_le(&HLE_BIOS, 0)),
+            (FetchRegion::VramLo, 0x4455_6677),
+            (FetchRegion::VramHi, 0x5566_7788),
+            (FetchRegion::Palette, 0x5678_1234),
+            (FetchRegion::Oam, 0xDEF0_9ABC),
+            (FetchRegion::Dead, DEADBEEF_WORD),
+        ];
+        for (region, expected) in cases {
+            gba.fetch_region = region;
+            assert_eq!(gba.fetch32(0), expected, "fetch32 mismatch for {region:?}");
         }
     }
 }

@@ -485,6 +485,7 @@ fn words_in_region(addr: u32, offset: i32) -> u32 {
 ///
 /// Returns `Some((source_region, dest_region))` of the last transferred word if at least one
 /// word was batched.
+#[inline(never)]
 fn batch_remaining(gba: &mut GbaState, cpu: &Arm7Tdmi, number: usize) -> Option<(usize, usize)> {
     if cpu.cycles != 0 || gba.timing.interrupted || gba.early_exit {
         return None;
