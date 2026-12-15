@@ -308,6 +308,7 @@ pub struct Video {
     force_target1: bool,
     oam_dirty: bool,
     oam_max: usize,
+    oam_line_mask: [u128; SCREEN_HEIGHT],
     sprites: [CleanedSprite; 128],
     scanline_dirty: [u32; 5],
     pub(crate) next_io: [u16; 0x30],
@@ -370,6 +371,7 @@ impl Video {
             force_target1: false,
             oam_dirty: true,
             oam_max: 0,
+            oam_line_mask: [0; SCREEN_HEIGHT],
             sprites: [CleanedSprite::default(); 128],
             scanline_dirty: [u32::MAX; 5],
             next_io: [0; 0x30],
@@ -416,6 +418,7 @@ impl Video {
         self.winout = WindowControl { packed: 0, priority: 3 };
         self.oam_dirty = true;
         self.oam_max = 0;
+        self.oam_line_mask = [0; SCREEN_HEIGHT];
         if self.sprite_layer_dirty {
             self.sprite_layer.fill(FLAG_UNWRITTEN);
             self.sprite_layer_dirty = false;
@@ -1233,6 +1236,7 @@ impl Video {
 
     fn clean_oam(&mut self) {
         let mut count = 0usize;
+        self.oam_line_mask = [0; SCREEN_HEIGHT];
         for i in 0..128 {
             let a = self.oam[i * 4];
             let b = self.oam[i * 4 + 1];
@@ -1276,8 +1280,17 @@ impl Video {
                 if sy + height > 256 {
                     sy -= 256;
                 }
+                let end_y = sy + height;
                 self.sprites[count] =
-                    CleanedSprite { a, b, c, y: sy, end_y: sy + height, cycles, index: i as i32 };
+                    CleanedSprite { a, b, c, y: sy, end_y, cycles, index: i as i32 };
+                let y0 = sy.clamp(0, SCREEN_HEIGHT as i32) as usize;
+                let y1 = end_y.clamp(0, SCREEN_HEIGHT as i32) as usize;
+                if y0 < y1 {
+                    let bit = 1u128 << count;
+                    for mask in &mut self.oam_line_mask[y0..y1] {
+                        *mask |= bit;
+                    }
+                }
                 count += 1;
             }
         }
@@ -1293,20 +1306,23 @@ impl Video {
         if self.oam_dirty {
             self.clean_oam();
         }
+        let mut mask = self.oam_line_mask[y as usize];
+        if mask == 0 {
+            return 0;
+        }
         let mosaic_v = i32::from((self.mosaic >> 12) & 0xF) + 1;
         let mosaic_y = y - (y % mosaic_v);
         let mut last_index = 0i32;
 
-        for i in 0..self.oam_max {
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
             let sprite = self.sprites[i];
             self.end = 0;
             self.sprite_cycles_remaining -= 2 * (sprite.index - last_index);
             last_index = sprite.index;
             if self.sprite_cycles_remaining <= 0 {
                 break;
-            }
-            if y < sprite.y || y >= sprite.end_y {
-                continue;
             }
             let mut local_y = y;
             if (sprite.a & 0x1000) != 0 && mosaic_v > 1 {
@@ -2111,18 +2127,66 @@ impl Video {
                             let dst = &mut row[out_x..out_x + count];
                             if !do_blend {
                                 if !hflip {
-                                    let mut shift = start_in_tile * 8;
-                                    for slot in dst.iter_mut() {
-                                        let pix = ((qword >> shift) & 0xFF) as usize;
-                                        shift += 8;
-                                        let cur = *slot;
-                                        if pix != 0 && is_writable(cur) {
-                                            *slot = composite_no_blend_no_objwin(
-                                                palette[pix] | flags,
-                                                cur,
-                                            );
+                                    if count == 8 {
+                                        let d: &mut [u32; 8] = dst.try_into().unwrap();
+                                        let bytes = qword.to_le_bytes();
+                                        macro_rules! put8 {
+                                            ($i:expr, $b:expr) => {{
+                                                let pix = usize::from($b);
+                                                let cur = d[$i];
+                                                if pix != 0 && is_writable(cur) {
+                                                    d[$i] = composite_no_blend_no_objwin(
+                                                        palette[pix] | flags,
+                                                        cur,
+                                                    );
+                                                }
+                                            }};
+                                        }
+                                        put8!(0, bytes[0]);
+                                        put8!(1, bytes[1]);
+                                        put8!(2, bytes[2]);
+                                        put8!(3, bytes[3]);
+                                        put8!(4, bytes[4]);
+                                        put8!(5, bytes[5]);
+                                        put8!(6, bytes[6]);
+                                        put8!(7, bytes[7]);
+                                    } else {
+                                        let mut shift = start_in_tile * 8;
+                                        for slot in dst.iter_mut() {
+                                            let pix = ((qword >> shift) & 0xFF) as usize;
+                                            shift += 8;
+                                            let cur = *slot;
+                                            if pix != 0 && is_writable(cur) {
+                                                *slot = composite_no_blend_no_objwin(
+                                                    palette[pix] | flags,
+                                                    cur,
+                                                );
+                                            }
                                         }
                                     }
+                                } else if count == 8 {
+                                    let d: &mut [u32; 8] = dst.try_into().unwrap();
+                                    let bytes = qword.to_le_bytes();
+                                    macro_rules! put8 {
+                                        ($i:expr, $b:expr) => {{
+                                            let pix = usize::from($b);
+                                            let cur = d[$i];
+                                            if pix != 0 && is_writable(cur) {
+                                                d[$i] = composite_no_blend_no_objwin(
+                                                    palette[pix] | flags,
+                                                    cur,
+                                                );
+                                            }
+                                        }};
+                                    }
+                                    put8!(0, bytes[7]);
+                                    put8!(1, bytes[6]);
+                                    put8!(2, bytes[5]);
+                                    put8!(3, bytes[4]);
+                                    put8!(4, bytes[3]);
+                                    put8!(5, bytes[2]);
+                                    put8!(6, bytes[1]);
+                                    put8!(7, bytes[0]);
                                 } else {
                                     let mut shift = (7 - start_in_tile) * 8;
                                     for slot in dst.iter_mut() {
@@ -2592,6 +2656,122 @@ impl Video {
 
     fn draw_bg_bitmap15(&mut self, in_y: i32, w: i32, h: i32, vram_offset: usize) {
         let bg = self.bg[2];
+        let objwin_en = (self.dispcnt & 0x8000) != 0;
+        if objwin_en && !self.objwin_drawn && bg.objwin_only {
+            return;
+        }
+        let objwin_slow = objwin_en && self.objwin_drawn;
+
+        // Clean fast path: no mosaic and no active OBJWIN pixels on this scanline.
+        if !bg.mosaic && !objwin_slow {
+            let flags = bg.flags;
+            let do_blend = (flags & FLAG_TARGET_2) != 0;
+            let blda = self.blda;
+            let bldb = self.bldb;
+            let bldy = self.bldy;
+            let effect = if bg.variant { self.blend_effect } else { BLEND_NONE };
+            let start = self.start;
+            let end = self.end;
+
+            if bg.dx == 256 && bg.dy == 0 {
+                let row_y = bg.sy >> 8;
+                if bg.sy < 0 || row_y >= h {
+                    return;
+                }
+                let base_sx = bg.sx >> 8;
+                let clip_start = (start as i32).max(-base_sx);
+                let clip_end = (end as i32).min(w - base_sx);
+                if clip_start >= clip_end {
+                    return;
+                }
+                let cs = clip_start as usize;
+                let ce = clip_end as usize;
+                let src_x = (base_sx + clip_start) as usize;
+                let row_base = vram_offset + ((row_y * w) as usize + src_x) * 2;
+                let src = &self.vram[row_base..row_base + (ce - cs) * 2];
+                let dst = &mut self.row[cs..ce];
+
+                if !do_blend {
+                    match effect {
+                        BLEND_BRIGHTEN => {
+                            for (&px, slot) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+                                let c = brighten(color_from_555(u16::from_le_bytes(px)), bldy);
+                                *slot = composite_no_blend_no_objwin(c | flags, *slot);
+                            }
+                        }
+                        BLEND_DARKEN => {
+                            for (&px, slot) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+                                let c = darken(color_from_555(u16::from_le_bytes(px)), bldy);
+                                *slot = composite_no_blend_no_objwin(c | flags, *slot);
+                            }
+                        }
+                        _ => {
+                            for (&px, slot) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+                                let c = color_from_555(u16::from_le_bytes(px));
+                                *slot = composite_no_blend_no_objwin(c | flags, *slot);
+                            }
+                        }
+                    }
+                } else {
+                    match effect {
+                        BLEND_BRIGHTEN => {
+                            for (&px, slot) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+                                let c = brighten(color_from_555(u16::from_le_bytes(px)), bldy);
+                                *slot = composite_blend_no_objwin(blda, bldb, c | flags, *slot);
+                            }
+                        }
+                        BLEND_DARKEN => {
+                            for (&px, slot) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+                                let c = darken(color_from_555(u16::from_le_bytes(px)), bldy);
+                                *slot = composite_blend_no_objwin(blda, bldb, c | flags, *slot);
+                            }
+                        }
+                        _ => {
+                            for (&px, slot) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+                                let c = color_from_555(u16::from_le_bytes(px));
+                                *slot = composite_blend_no_objwin(blda, bldb, c | flags, *slot);
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+
+            let dx = i32::from(bg.dx);
+            let dy = i32::from(bg.dy);
+            let mut x = bg.sx + ((start as i32) - 1) * dx;
+            let mut y = bg.sy + ((start as i32) - 1) * dy;
+            let wu = w as u32;
+            let hu = h as u32;
+            let vram = &*self.vram;
+            let row = &mut self.row;
+
+            for slot in &mut row[start..end] {
+                x += dx;
+                y += dy;
+                let tx = (x >> 8) as u32;
+                let ty = (y >> 8) as u32;
+                if tx >= wu || ty >= hu {
+                    continue;
+                }
+                let off = vram_offset + ((tx as usize) + (ty as usize) * (wu as usize)) * 2;
+                let raw = color_from_555(u16::from_le_bytes([vram[off], vram[off + 1]]));
+                let c = if effect == BLEND_BRIGHTEN {
+                    brighten(raw, bldy)
+                } else if effect == BLEND_DARKEN {
+                    darken(raw, bldy)
+                } else {
+                    raw
+                };
+                *slot = if do_blend {
+                    composite_blend_no_objwin(blda, bldb, c | flags, *slot)
+                } else {
+                    composite_no_blend_no_objwin(c | flags, *slot)
+                };
+            }
+            return;
+        }
+
         let mut x = bg.sx + ((self.start as i32) - 1) * i32::from(bg.dx);
         let mut y = bg.sy + ((self.start as i32) - 1) * i32::from(bg.dy);
         let mut mosaic_h = 0i32;
@@ -2624,7 +2804,6 @@ impl Video {
             color = color_from_555(u16::from_le_bytes([self.vram[off], self.vram[off + 1]]));
         }
 
-        let objwin_slow = (self.dispcnt & 0x8000) != 0;
         for out_x in self.start..self.end {
             x += i32::from(bg.dx);
             y += i32::from(bg.dy);
@@ -2659,6 +2838,116 @@ impl Video {
 
     fn draw_bg_mode4(&mut self, in_y: i32) {
         let bg = self.bg[2];
+        let objwin_en = (self.dispcnt & 0x8000) != 0;
+        if objwin_en && !self.objwin_drawn && !bg.objwin_force_enable && !bg.objwin_only {
+            return;
+        }
+        let objwin_slow = objwin_en && self.objwin_drawn;
+        let use_variant = bg.variant;
+        let offset = if (self.dispcnt & 0x10) != 0 { 0xA000usize } else { 0 };
+        let flags = bg.flags;
+        let do_blend = if objwin_slow {
+            ((flags | bg.objwin_flags) & FLAG_TARGET_2) != 0
+        } else {
+            (flags & FLAG_TARGET_2) != 0
+        };
+
+        // Clean fast path: no mosaic, no OBJWIN pixels, and no sprite-reblend palette override.
+        if !bg.mosaic && !objwin_slow && !(use_variant && self.force_target1) {
+            let palette = if use_variant { &self.variant_palette } else { &self.normal_palette };
+            let blda = self.blda;
+            let bldb = self.bldb;
+            let start = self.start;
+            let end = self.end;
+
+            if bg.dx == 256 && bg.dy == 0 {
+                let row_y = bg.sy >> 8;
+                if bg.sy < 0 || row_y >= SCREEN_HEIGHT as i32 {
+                    return;
+                }
+                let base_sx = bg.sx >> 8;
+                let clip_start = (start as i32).max(-base_sx);
+                let clip_end = (end as i32).min(SCREEN_WIDTH as i32 - base_sx);
+                if clip_start >= clip_end {
+                    return;
+                }
+                let cs = clip_start as usize;
+                let ce = clip_end as usize;
+                let src_x = (base_sx + clip_start) as usize;
+                let row_base = offset + (row_y as usize) * SCREEN_WIDTH + src_x;
+                let src = &self.vram[row_base..row_base + (ce - cs)];
+                let dst = &mut self.row[cs..ce];
+
+                if !do_blend {
+                    for (&pal_idx, slot) in src.iter().zip(dst.iter_mut()) {
+                        let cur = *slot;
+                        if pal_idx != 0 && is_writable(cur) {
+                            *slot = composite_no_blend_no_objwin(
+                                palette[usize::from(pal_idx)] | flags,
+                                cur,
+                            );
+                        }
+                    }
+                } else {
+                    for (&pal_idx, slot) in src.iter().zip(dst.iter_mut()) {
+                        let cur = *slot;
+                        if pal_idx != 0 && is_writable(cur) {
+                            *slot = composite_blend_no_objwin(
+                                blda,
+                                bldb,
+                                palette[usize::from(pal_idx)] | flags,
+                                cur,
+                            );
+                        }
+                    }
+                }
+                return;
+            }
+
+            let dx = i32::from(bg.dx);
+            let dy = i32::from(bg.dy);
+            let mut x = bg.sx + ((start as i32) - 1) * dx;
+            let mut y = bg.sy + ((start as i32) - 1) * dy;
+            let vram = &*self.vram;
+            let row = &mut self.row;
+
+            if !do_blend {
+                for slot in &mut row[start..end] {
+                    x += dx;
+                    y += dy;
+                    let tx = (x >> 8) as u32;
+                    let ty = (y >> 8) as u32;
+                    if tx >= SCREEN_WIDTH as u32 || ty >= SCREEN_HEIGHT as u32 {
+                        continue;
+                    }
+                    let pal_idx =
+                        usize::from(vram[offset + (tx as usize) + (ty as usize) * SCREEN_WIDTH]);
+                    let cur = *slot;
+                    if pal_idx != 0 && is_writable(cur) {
+                        *slot = composite_no_blend_no_objwin(palette[pal_idx] | flags, cur);
+                    }
+                }
+            } else {
+                for slot in &mut row[start..end] {
+                    x += dx;
+                    y += dy;
+                    let tx = (x >> 8) as u32;
+                    let ty = (y >> 8) as u32;
+                    if tx >= SCREEN_WIDTH as u32 || ty >= SCREEN_HEIGHT as u32 {
+                        continue;
+                    }
+                    let pal_idx =
+                        usize::from(vram[offset + (tx as usize) + (ty as usize) * SCREEN_WIDTH]);
+                    let cur = *slot;
+                    if pal_idx != 0 && is_writable(cur) {
+                        *slot =
+                            composite_blend_no_objwin(blda, bldb, palette[pal_idx] | flags, cur);
+                    }
+                }
+            }
+            return;
+        }
+
         let mut x = bg.sx + ((self.start as i32) - 1) * i32::from(bg.dx);
         let mut y = bg.sy + ((self.start as i32) - 1) * i32::from(bg.dy);
         let mut mosaic_h = 0i32;
@@ -2680,7 +2969,6 @@ impl Video {
             local_y += bg.sy + start_x * i32::from(bg.dy);
         }
 
-        let offset = if (self.dispcnt & 0x10) != 0 { 0xA000usize } else { 0 };
         let mut pal_idx = 0usize;
         if mosaic_wait != 0
             && local_x >= 0
@@ -2694,12 +2982,6 @@ impl Video {
             );
         }
 
-        let objwin_en = (self.dispcnt & 0x8000) != 0;
-        if objwin_en && !self.objwin_drawn && !bg.objwin_force_enable && !bg.objwin_only {
-            return;
-        }
-        let objwin_slow = objwin_en && self.objwin_drawn;
-        let use_variant = bg.variant;
         let use_objwin_variant = objwin_slow
             && bg.target1
             && (self.objwin.packed & 0x20) != 0
@@ -2731,14 +3013,14 @@ impl Video {
                     &self.variant_palette,
                     pal_idx,
                     current,
-                    bg.flags,
+                    flags,
                     bg.objwin_flags,
                     use_variant,
                     use_objwin_variant,
                     objwin_slow,
                     bg.objwin_force_enable,
                     bg.objwin_only,
-                    true,
+                    do_blend,
                     self.blda,
                     self.bldb,
                 );
@@ -2838,4 +3120,130 @@ fn composite_no_blend_objwin(color: u32, current: u32) -> u32 {
 #[inline(always)]
 fn composite_no_blend_no_objwin(color: u32, current: u32) -> u32 {
     if color >= current { current & (0x00FF_FFFF | FLAG_REBLEND | FLAG_OBJWIN) } else { color }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oam_line_mask_tracks_visibility_and_invalidates_on_oam_write() {
+        let mut v = Video::new();
+        // Enable Mode 0 + OBJ display (bit 12).
+        v.write_video_register(REG_DISPCNT, 0x1000);
+        // Hide all 128 sprites first (attr0 bit 9 = disable).
+        for i in 0..128 {
+            v.oam[i * 4] = 0x0200;
+        }
+        // Sprite 5: 8x8 at y=20..28, x=10.
+        v.oam[5 * 4] = 20;
+        v.oam[5 * 4 + 1] = 10;
+        v.oam[5 * 4 + 2] = 0;
+        // Sprite 40: 16x16 at y=250 (wraps to -6..10), x=20.
+        v.oam[40 * 4] = 250;
+        v.oam[40 * 4 + 1] = 0x4000 | 20;
+        v.oam[40 * 4 + 2] = 0;
+        v.write_oam_notify();
+        v.clean_oam();
+
+        assert_eq!(v.oam_max, 2);
+        // Lines 0..10 have sprite index 1 (OAM 40); lines 20..28 have sprite index 0 (OAM 5).
+        assert_eq!(v.oam_line_mask[0], 1u128 << 1);
+        assert_eq!(v.oam_line_mask[9], 1u128 << 1);
+        assert_eq!(v.oam_line_mask[10], 0);
+        assert_eq!(v.oam_line_mask[19], 0);
+        assert_eq!(v.oam_line_mask[20], 1u128 << 0);
+        assert_eq!(v.oam_line_mask[27], 1u128 << 0);
+        assert_eq!(v.oam_line_mask[28], 0);
+
+        // Moving sprite 5 and notifying invalidates and rebuilds the mask.
+        v.oam[5 * 4] = 50;
+        v.write_oam_notify();
+        assert!(v.oam_dirty);
+        v.clean_oam();
+        assert_eq!(v.oam_line_mask[20], 0);
+        assert_eq!(v.oam_line_mask[50], 1u128 << 0);
+    }
+
+    #[test]
+    fn mode4_and_mode5_1to1_fast_paths_match_affine_path() {
+        let mut fast = Video::new();
+        let mut slow = Video::new();
+        for v in [&mut fast, &mut slow] {
+            v.write_video_register(REG_DISPCNT, 0x0404); // Mode 4 + BG2
+            v.bg[2].enabled = ENABLED_MAX;
+            for i in 1..256usize {
+                v.write_palette_entry(i, ((i as u16) * 37) & 0x7FFF);
+            }
+            for x in 0..SCREEN_WIDTH {
+                v.vram[x] = ((x % 255) + 1) as u8;
+            }
+            v.bg[2].dx = 256;
+            v.bg[2].dy = 0;
+            v.bg[2].sx = 0;
+            v.bg[2].sy = 0;
+        }
+        // Enable 1x1 mosaic on `slow` (mosaic=0 has width 1, same output, forces fallback loop).
+        slow.bg[2].mosaic = true;
+        fast.draw_scanline(0);
+        slow.draw_scanline(0);
+        assert_eq!(&fast.framebuffer[..SCREEN_WIDTH], &slow.framebuffer[..SCREEN_WIDTH]);
+
+        // Mode 5 (160x128 15-bit bitmap) with brighten blend.
+        let mut fast5 = Video::new();
+        let mut slow5 = Video::new();
+        for v in [&mut fast5, &mut slow5] {
+            v.write_video_register(REG_DISPCNT, 0x0405); // Mode 5 + BG2
+            v.bg[2].enabled = ENABLED_MAX;
+            v.write_video_register(0x050, 0x0084); // BLDCNT: brighten BG2
+            v.write_video_register(0x054, 8); // BLDY = 8
+            for x in 0..160usize {
+                let c = ((x as u16 * 13) & 0x7FFF).to_le_bytes();
+                v.vram[x * 2] = c[0];
+                v.vram[x * 2 + 1] = c[1];
+            }
+            v.bg[2].dx = 256;
+            v.bg[2].dy = 0;
+            v.bg[2].sx = 0;
+            v.bg[2].sy = 0;
+        }
+        slow5.bg[2].mosaic = true;
+        fast5.draw_scanline(0);
+        slow5.draw_scanline(0);
+        assert_eq!(&fast5.framebuffer[..SCREEN_WIDTH], &slow5.framebuffer[..SCREEN_WIDTH]);
+    }
+
+    #[test]
+    fn mode0_8bpp_unrolled_tiles_match_partial_tiles() {
+        let mut aligned = Video::new();
+        let mut shifted = Video::new();
+        for v in [&mut aligned, &mut shifted] {
+            v.write_video_register(REG_DISPCNT, 0x0100); // Mode 0 + BG0
+            v.write_video_register(0x008, 0x0080); // BG0CNT: 8bpp (bit 7), screen base 0, char base 0
+            v.bg[0].enabled = ENABLED_MAX;
+            for i in 1..256usize {
+                v.write_palette_entry(i, ((i as u16) * 29) & 0x7FFF);
+            }
+            // Tile 1 at char_base + 64: 8 distinct non-zero pixels on row 0.
+            for x in 0..8usize {
+                v.vram[64 + x] = (x + 1) as u8;
+            }
+            // Screen map at 0x0000: alternate normal and h-flipped tile 1.
+            for tx in 0..32usize {
+                let entry: u16 = if (tx & 1) == 0 { 1 } else { 0x0401 };
+                let b = entry.to_le_bytes();
+                v.vram[tx * 2] = b[0];
+                v.vram[tx * 2 + 1] = b[1];
+            }
+            v.write_vram_notify();
+        }
+        aligned.bg[0].x = 0; // hits count == 8 unrolled path for every tile
+        shifted.bg[0].x = 1; // shifted by 1 pixel so every tile is offset by 1
+        aligned.draw_scanline(0);
+        shifted.draw_scanline(0);
+        assert_eq!(
+            &aligned.framebuffer[1..SCREEN_WIDTH],
+            &shifted.framebuffer[0..SCREEN_WIDTH - 1]
+        );
+    }
 }
