@@ -615,6 +615,21 @@ impl GbaState {
         wait
     }
 
+    /// O(1) inline fast path for `memory_stall_active` when `wait <= s + 1` (true for all IWRAM
+    /// loads/stores and single-cycle EWRAM stores), falling back to `memory_stall_active` for
+    /// multi-load stalls.
+    #[inline(always)]
+    fn memory_stall_active_fast(&mut self, cpu: &Arm7Tdmi, wait: i32) -> i32 {
+        let s = cpu.active_seq_cycles16;
+        if wait <= s + 1 {
+            let pc = cpu.gprs[ARM_PC];
+            let dist = self.last_prefetched_pc.wrapping_sub(pc);
+            self.last_prefetched_pc = if dist < 16 { pc.wrapping_add(dist & !1) } else { pc };
+            return s - cpu.active_nonseq_cycles16;
+        }
+        self.memory_stall_active(cpu, wait)
+    }
+
     #[inline(always)]
     fn memory_stall(&mut self, cpu: &Arm7Tdmi, wait: i32) -> i32 {
         if self.active_region < (REGION_ROM0 as i8) || !self.prefetch {
@@ -2315,7 +2330,7 @@ impl ArmBus for GbaState {
             _ => return self.load32_raw(cpu, address, Some(cycles)),
         };
         if self.active_region >= (REGION_ROM0 as i8) && self.prefetch {
-            wait = self.memory_stall_active(cpu, wait);
+            wait = self.memory_stall_active_fast(cpu, wait);
         }
         *cycles += wait;
         value.rotate_right((address & 3) << 3)
@@ -2346,7 +2361,7 @@ impl ArmBus for GbaState {
             _ => return self.load16_raw(cpu, address, Some(cycles)),
         };
         if self.active_region >= (REGION_ROM0 as i8) && self.prefetch {
-            wait = self.memory_stall_active(cpu, wait);
+            wait = self.memory_stall_active_fast(cpu, wait);
         }
         *cycles += wait;
         value.rotate_right((address & 1) << 3)
@@ -2374,7 +2389,7 @@ impl ArmBus for GbaState {
             _ => return self.load8_raw(cpu, address, Some(cycles)),
         };
         if self.active_region >= (REGION_ROM0 as i8) && self.prefetch {
-            wait = self.memory_stall_active(cpu, wait);
+            wait = self.memory_stall_active_fast(cpu, wait);
         }
         *cycles += wait;
         value
@@ -2399,7 +2414,7 @@ impl ArmBus for GbaState {
             }
         };
         if self.active_region >= (REGION_ROM0 as i8) && self.prefetch {
-            wait = self.memory_stall_active(cpu, wait);
+            wait = self.memory_stall_active_fast(cpu, wait);
         }
         *cycles += wait;
     }
@@ -2423,7 +2438,7 @@ impl ArmBus for GbaState {
             }
         };
         if self.active_region >= (REGION_ROM0 as i8) && self.prefetch {
-            wait = self.memory_stall_active(cpu, wait);
+            wait = self.memory_stall_active_fast(cpu, wait);
         }
         *cycles += wait;
     }
@@ -2447,7 +2462,7 @@ impl ArmBus for GbaState {
             }
         };
         if self.active_region >= (REGION_ROM0 as i8) && self.prefetch {
-            wait = self.memory_stall_active(cpu, wait);
+            wait = self.memory_stall_active_fast(cpu, wait);
         }
         *cycles += wait;
     }
@@ -2955,5 +2970,42 @@ impl ArmBus for GbaState {
         _op2: u8,
     ) -> bool {
         cp == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_stall_fast_path_matches_full_implementation() {
+        let mut cpu = Arm7Tdmi::new();
+        for &s in &[1i32, 2, 4, 8] {
+            for &nonseq in &[2i32, 3, 4, 8] {
+                cpu.active_seq_cycles16 = s;
+                cpu.active_nonseq_cycles16 = nonseq;
+                for &wait in &[1i32, 2, 3, 4, 5, 7, 12] {
+                    for dist in 0u32..24 {
+                        let pc = 0x0800_1000u32;
+                        cpu.gprs[ARM_PC] = pc;
+                        let mut slow = GbaState::new();
+                        let mut fast = GbaState::new();
+                        slow.last_prefetched_pc = pc.wrapping_add(dist);
+                        fast.last_prefetched_pc = pc.wrapping_add(dist);
+
+                        let w_slow = slow.memory_stall_active(&cpu, wait);
+                        let w_fast = fast.memory_stall_active_fast(&cpu, wait);
+                        assert_eq!(
+                            w_fast, w_slow,
+                            "wait mismatch for s={s}, nonseq={nonseq}, wait={wait}, dist={dist}"
+                        );
+                        assert_eq!(
+                            fast.last_prefetched_pc, slow.last_prefetched_pc,
+                            "last_prefetched_pc mismatch for s={s}, wait={wait}, dist={dist}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
