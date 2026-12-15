@@ -23,9 +23,12 @@ research. [Attribution](../ATTRIBUTION.md) names the exact commit and every port
   `emuforge/forge` with `#![forbid(unsafe_code)]`, shared across emuforge emulators that use an
   ARM7TDMI (such as gbaemu and dsemu).
 - **Bit-exact safe-Rust optimizations.** Generic wait-loop fast-forwarding, L1i-sized split ARM and
-  Thumb loops, fast-path memory fetches and `LDM`/`STM` bursts, and tile-at-a-time Mode 0 and
-  sprite rendering cut core frame time by 41.9% (geometric mean across 8 measured games) with zero
-  differences in memory, picture, audio, or savestates ([Performance](performance.md)).
+  Thumb loops, inline `fetch32` / O(1) `memory_stall` and `LDM`/`STM` bursts, batched sequential
+  DMA, cached audio resampling with idle PSG skipping, per-scanline OAM masks, and specialized
+  Mode 0/3/4/5 and sprite rendering cut core frame time by 41.9% in the first pass (8 games) and a
+  further 17.1% (1.207x geometric mean across 14 measured games, 1.128x to 1.306x) in the second
+  pass with zero differences in memory, picture, audio, or savestates
+  ([Performance](performance.md)).
 - **Shared emuforge app, extras, and multi-target cores.** Standalone `forge-app` builds with
   overlay menu, ten savestate slots, rewind and fast forward, gamepad rumble, default-built
   extras (LCD color correction, frame blending, audio low-pass filter, true ARM7TDMI CPU clock
