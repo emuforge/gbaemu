@@ -43,7 +43,7 @@ Published files (with `<prefix>` = `gbaemu-<commit>` on `main` or `gbaemu` on a 
 Every published artifact carries a GitHub build provenance attestation:
 
 ```sh
-gh attestation verify <file> --repo emuforge/gbaemu
+gh attestation verify <file> --repo emuforge/gbaemu --signer-repo emuforge/forge
 ```
 
 `gbaemu --version` prints the commit or release version a binary was built from.
