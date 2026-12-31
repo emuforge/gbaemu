@@ -9,7 +9,7 @@ emuforge emulators alongside Game Boy Advance hardware emulation. **State** is *
 
 | Feature | State |
 |---|---|
-| Standalone app, `--core`, libretro core, `forge-c` v0.2 library, and WebAssembly core | started: standalone, libretro + `forge-c` (`apps/gbaemu-libretro`), and zero-import Wasm (`apps/gbaemu-wasm`) are done; unified single-binary wrapping is planned |
+| Standalone app, `--core`, libretro core, `forge-c` library, and WebAssembly core | started: standalone, libretro + `forge-c` (`apps/gbaemu-libretro`), and zero-import Wasm (`apps/gbaemu-wasm`) are done; unified single-binary wrapping is planned |
 | Game loading from command line and file picker (`.gba`, `.zip`) without BIOS dump | done |
 | Shared `forge-app` menu overlay: pause, savestates, controls, settings, reset, quit | done |
 | Window, fullscreen, aspect ratio, integer scaling, VSync, FPS display, screenshots | done |

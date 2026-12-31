@@ -63,6 +63,12 @@ rumble intensity is integrated each frame and forwarded to the host gamepad.
 
 ## Settings
 
+Press `F1`, `Escape`, or the gamepad Guide button in standalone mode to open the shared
+`forge-app` mini-frontend pause menu. It supports gamepad, keyboard, mouse, and touch navigation
+across 16 languages (matching the OS locale automatically), with DPI-aware landscape and portrait
+layouts, ten savestate slot cards with thumbnails, and categorized display, audio, core, controls,
+and touch settings.
+
 The menu exposes shared `forge-app` settings (Fullscreen, Aspect, Integer scaling, VSync, Show
 FPS, Volume, Rumble) plus the GBA settings below (defined in `apps/gbaemu/src/lib.rs` and saved
 in `settings.txt`). Every GBA setting applies **immediately** without requiring a reset:
@@ -94,21 +100,7 @@ storage on Android/iOS. Use `--data-dir` to override.
   console deterministically via `forge-state`, including save RAM, and validate everything atomically
   before committing ([Savestates](savestates.md)).
 
-## Libretro, `forge-c`, and WebAssembly
-
-- **Libretro (`gbaemu-libretro`):** Install into RetroArch or another libretro front end with:
-  ```sh
-  gbaemu --install-libretro ~/.config/retroarch/cores
-  ```
-  All core and extra settings are exposed as libretro core options.
-- **`forge-c` ABI:** The same dynamic library (`gbaemu_libretro`) exports the `emuforge_*` v0.2 C
-  API along with embedded AGB-001 controller SVG/layout assets and ROM header identification
-  (title, serial, region, revision).
-- **WebAssembly (`gbaemu-wasm`):** Published as `<prefix>-wasm32.zip` (`gbaemu.wasm`,
-  `gbaemu.json`, `emuforge-wasm.mjs`, `emuforge-wasm.d.ts`) with zero host imports and native
-  `.zip`/`.gba` loading.
-
-## Platform notes
+## Platform notes and the emuforge ecosystem
 
 - **Linux (x86-64 and arm64, glibc 2.28+ and musl):** AppImage and `.tar.gz` bundles; Wayland and
   X11 supported.
@@ -118,3 +110,19 @@ storage on Android/iOS. Use `--data-dir` to override.
 - **Windows (x86-64):** Portable `.zip` with static MSVC CRT (no redistributables required).
 - **Android (arm64):** Install the signed `.apk`; ROMs are opened through the system document
   picker.
+- **WebAssembly (`gbaemu-wasm`) and [wasmemu](https://emuforge.org/web/):** Zero-import
+  `gbaemu.wasm` module paired with `forge`'s shared `emuforge-worker.mjs` runtime and
+  `wasmemu-ui.wasm` in-game overlay, with native `.zip`/`.gba` loading. Published automatically to
+  the `stable` and `nightly` channels at `wasmemu.emuforge.org` for embedding with
+  `<emuforge-player>` or bundling with `wasmemu-pack`.
+- **[emuforge frontend](https://emuforge.org/frontend/):** Multi-system desktop and mobile app
+  that downloads gbaemu's SHA-256-verified `forge-c` core on demand and shares battery saves and
+  savestates with standalone builds.
+- **[emuserver](https://emuforge.org/server/):** Self-hosted library server that plays your games
+  in any browser via WebAssembly or streams them from the server, pairs with the emuforge app for
+  native playback, and syncs saves and savestates across devices.
+- **Libretro and `forge-c` (`gbaemu-libretro`):** Install into RetroArch or another libretro
+  front end with `gbaemu --install-libretro ~/.config/retroarch/cores`. All core and extra
+  settings are exposed as libretro core options. The same dynamic library (`gbaemu_libretro`)
+  exports the `emuforge_*` C API along with embedded AGB-001 controller SVG/layout assets and ROM
+  header identification (title, serial, region, revision).

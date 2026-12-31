@@ -19,7 +19,8 @@ are sufficient.
 ```sh
 cargo build --release
 cargo test --workspace
-tools/check.sh          # full CI suite (run before every push)
+tools/check.sh          # full CI suite: format, clippy, tests, bins, licenses, markdown
+tools/check.sh format clippy tests bins markdown
 ```
 
 ## Workspace layout and extras

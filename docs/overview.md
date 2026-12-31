@@ -33,7 +33,7 @@ research. [Attribution](../ATTRIBUTION.md) names the exact commit and every port
   overlay menu, ten savestate slots, rewind and fast forward, gamepad rumble, default-built
   extras (LCD color correction, frame blending, audio low-pass filter, true ARM7TDMI CPU clock
   overclock keeping master timing and audio at 16.78 MHz, deterministic A/B autofire, and
-  video/audio debug layer toggles), dual libretro + `forge-c` v0.2 libraries, and zero-import
+  video/audio debug layer toggles), dual libretro + `forge-c` libraries, and zero-import
   WebAssembly ([Features](features.md)).
 - **Systematic testing and compatibility lab.** Verified against SingleStepTests, hardware test
   suites, and headless `gbaemu-lab` sweeps; live per-game results belong in the

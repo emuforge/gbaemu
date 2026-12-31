@@ -24,8 +24,8 @@ individual games do belongs in the
 | App | Crate | State |
 |---|---|---|
 | Standalone app | `apps/gbaemu` | Implemented on `forge-app`: Linux (x86-64/arm64, glibc/musl), macOS (universal), iOS (arm64), Windows (x86-64), Android (arm64); overlay menu, 10 savestate slots, rewind/fast-forward, rumble, 5 default-built extras |
-| Libretro and `forge-c` core | `apps/gbaemu-libretro` | Implemented on `forge-libretro` and `forge-c` v0.2: exports both `retro_*` and `emuforge_*` with AGB-001 controller SVG/layout assets and ROM header identification |
-| WebAssembly core | `apps/gbaemu-wasm` | Implemented on `forge-wasm`: zero-import `wasm32-unknown-unknown` core with native `.zip`/`.gba` loading |
+| Libretro and `forge-c` core | `apps/gbaemu-libretro` | Implemented on `forge-libretro` and `forge-c`: exports both `retro_*` and `emuforge_*` with AGB-001 controller SVG/layout assets and ROM header identification |
+| WebAssembly core | `apps/gbaemu-wasm` | Implemented on `forge-wasm`: zero-import `wasm32-unknown-unknown` core with `wasmemu` channel publishing and native `.zip`/`.gba` loading |
 | Developer CLI | `apps/gbaemu-dev` | Implemented: `run`, `verify`, `core`, `shot`, `reload` (compatible with `forge/tools/builds.py`) |
 | Compatibility lab | `apps/gbaemu-lab` | Implemented on `forge-sweep`: headless sweeps and result packing |
 
